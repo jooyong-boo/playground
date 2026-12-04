@@ -35,13 +35,27 @@
 - p50 214ms·p95 481ms·최대 메모리 735MB (에뮬레이션 수치, 실제 x64 PC 미측정).
 - 사용자 결정(2026-12-04): 알려진 한계로 완화(T-08→T-09). 추후 fp32 모델·Windows ARM 전용 빌드 검토. 결과는 spikes/UIA_RESULT.md.
 
+## 2단계-2 감시·알림·모델 내려받기 (2026-12-04, .harness/tasks/spell-alarm-watch.md)
+- `spell-core`(배포 이름 `spell-alarm`)를 인자 없이 실행하면 모델 확인·내려받기 → (macOS) 손쉬운 사용 권한 안내 → 200ms 마다 입력 칸을 읽어 800ms 동안 그대로면 새 문장만 판정 → 오류면 경고음+창 흔들기.
+- 모델: `core/models.tsv` — et5 세 파일은 HF `hueyjeong/et5-typos-corrector-onnx-q8` 리비전 7f6bbb3 고정, Kiwi 는 GitHub 릴리스 `kiwi_model_v0.25.0_base.tgz`(kiwipiepy_model 0.25.1 과 100문장 Kiwi 판정 같음). 저장 위치: macOS `~/Library/Application Support/spell-alarm/models`, Windows `%LOCALAPPDATA%\spell-alarm\models`. 받기는 OS 의 curl·tar 를 쓴다.
+- 배포 묶음: `sh scripts/package.sh` → `dist/` (모델 없음, 서명·공증 안 함 — macOS 는 임시 서명만)
+  - `spell-alarm-macos-arm64.zip` 15.7 MB (spell-alarm, libkiwi.0.dylib, README.txt)
+  - `spell-alarm-windows-x64.zip` 20.6 MB (spell-alarm.exe, kiwi.dll, DirectML.dll, README.txt)
+- 알려진 한계: 입력 칸 구분은 앱+역할 기준이라 같은 앱의 두 칸을 오가면 한 칸으로 본다(글이 바뀌니 판정은 다시 대기). 치다가 단어 중간에서 0.8초 멈추면 덜 친 문장(예: "고마")을 판정해 오탐이 날 수 있다 — T-07 실사용에서 확인.
+- 배포 전 남은 것: 서드파티 고지문(Apache-2.0·MIT) 동봉, 서명·공증, 라이선스 확인(docs/LICENSES.md).
+
 ## 다음 행동
 0. T-07(Windows 글 읽기 앱별 확인)은 사용자가 나중에 확인하기로 함(2026-12-04). VM 의 windows-x64 폴더에서 probe.cmd 실행 → Slack·Chrome 입력 칸·Chrome 비밀번호 칸 결과를 spikes/UIA_RESULT.md 표에 기록. 임시 웹 서버는 종료함.
 1. T-06: 사용자가 맥에서 `core/target/release/spell-core probe` 로 Slack·Chrome 읽기 확인
 2. T-07·T-08: Windows 실행 파일 빌드 방법 결정(맥에서 cargo-xwin 교차 빌드 / VM 안에서 Rust 빌드 / GitHub Actions) 후 VM 시험, `spikes/UIA_RESULT.md` 기록
-3. 다음 작업: 감시 루프·알림(경고음·창 흔들기)·처음 실행 시 모델 내려받기·권한 안내·배포·서명
+3. 2단계-2 수동 확인(.harness/tasks/spell-alarm-watch.md): T-06 권한 안내, T-07 macOS 실사용(`dist/spell-alarm-macos-arm64.zip`), T-08 Windows VM 실사용(`dist/spell-alarm-windows-x64.zip`). 자동 테스트는 `watch --stdin` 가짜 입력 칸으로 규칙만 확인한다 — 실제 입력 칸 읽기·비밀번호 칸 건너뛰기·알림 호출은 이 수동 확인이 맡는다.
+4. 진행 중(루프): .harness/tasks/spell-alarm-overlay.md — 창 흔들기 대신 틀린 어절 아래 말풍선(`틀린 말 → 고친 말`), 좌표 없으면 입력 칸 아래, 그것도 없으면 화면 테두리. 경고음 유지. spell-alarm 을 실행한 앱(터미널)은 판정 안 함. 사용자 요청 원문: "디스플레이 테두리에 알려주거나 아니면 화면에 직접 어느부분이 틀린건지, 어떻게 고쳐야하는지 알려줘", Windows 도 같은 기능.
+   - 확인된 사실: Slack 이 전체 화면이면 AXPosition 이 settable=False 라 창 흔들기가 조용히 실패한다(사용자가 "슬랙에서 쳤는데 터미널이 흔들림" 보고 → 터미널 안내 문장을 판정한 것으로 추정).
+   - 권한 안내는 시스템 권한 창(AXIsProcessTrustedWithOptions prompt) 하나만 띄운다. 사용자: "안내 팝업하고 설정창하고 동시에 떠서 헷갈리는데 둘중에 하나만 해라".
+5. 그 다음: 서드파티 고지문 동봉, 서명·공증, 로그인 시 자동 실행, (선택) .app 묶음으로 권한 목록에 spell-alarm 이름 표시
 
 ## 미검증
 - Windows UI Automation 으로 Slack·Chrome 글 읽기 (코드는 Windows 타깃 컴파일 검사만 통과)
 - VMware Fusion(Apple Silicon)의 Windows 는 ARM 판이라 x64 실행 파일은 에뮬레이션으로 돈다 — 속도 수치가 실제 x64 PC 와 다를 수 있음
 - 실제 사내 대화 기준 오탐률 (시험 세트는 에이전트 작성)
+- 감시 앱 실사용: 입력 중 멈춤 오탐, 가만히 있을 때 CPU 사용률, 창 흔들기가 Slack·Chrome 에서 먹는지, Windows 경고음·창 흔들기

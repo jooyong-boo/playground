@@ -46,6 +46,14 @@ impl Uia {
     }
 }
 
+impl Uia {
+    /// 감시용 스냅숏: (칸 키, 글). 칸이 없거나 비밀번호 칸이면 None.
+    pub fn snapshot(&self) -> Option<(String, String)> {
+        let (app, kind, value) = self.read_focused().ok()?;
+        Some((format!("{app}/{kind}"), value))
+    }
+}
+
 fn process_name(pid: i32) -> String {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) else { return "?".into() };
@@ -58,5 +66,26 @@ fn process_name(pid: i32) -> String {
         }
         let path = String::from_utf16_lossy(&buf[..len as usize]);
         path.rsplit('\\').next().unwrap_or("?").to_string()
+    }
+}
+
+/// 경고음 1회 + 맨 앞 창을 좌우로 흔든 뒤 제자리로 돌린다.
+pub fn alert() {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowRect, MB_ICONWARNING, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    unsafe {
+        let _ = MessageBeep(MB_ICONWARNING);
+        let hwnd = GetForegroundWindow();
+        let mut r = RECT::default();
+        if hwnd.is_invalid() || GetWindowRect(hwnd, &mut r).is_err() {
+            return;
+        }
+        for dx in crate::SHAKE_DX {
+            let _ = SetWindowPos(hwnd, None, r.left + dx, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            std::thread::sleep(crate::SHAKE_STEP);
+        }
     }
 }
