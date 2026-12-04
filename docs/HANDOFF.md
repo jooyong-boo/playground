@@ -29,7 +29,14 @@
 - tokenizers 는 순수 Rust 정규식(fancy-regex) — Windows 빌드에 C 컴파일러가 필요 없게.
 - 라이선스: docs/LICENSES.md — ETRI ET5·모두의 말뭉치 재배포 조건 확인 못 함(위험 높음). 불특정 다수 배포 전 확인 필요.
 
+## Windows 판정 결과 (2026-12-04, VM: Windows 11 ARM 에서 x64 실행 파일 에뮬레이션)
+- 100문장 중 4문장이 맥과 다름 (17 춥든지·47 깨끗히·49 일일히·50 숫가락, 모두 정답 wrong). 탐지 수는 같음(2개 더 잡고 2개 놓침), 오탐 변화 없음.
+- 원인: x64 ONNX Runtime INT8 계산이 ARM 과 달라 경계 문장 판정이 갈림. Rosetta x64 Python onnxruntime 1.23.2 로 같은 결과 재현 → 코드 문제 아님, CPU 구조 차이.
+- p50 214ms·p95 481ms·최대 메모리 735MB (에뮬레이션 수치, 실제 x64 PC 미측정).
+- 사용자 결정(2026-12-04): 알려진 한계로 완화(T-08→T-09). 추후 fp32 모델·Windows ARM 전용 빌드 검토. 결과는 spikes/UIA_RESULT.md.
+
 ## 다음 행동
+0. (2026-12-04 진행 중) Windows 시험 묶음 `dist/windows-x64/`(gitignore, zip 350MB)를 맥 임시 웹 서버(172.16.180.1·172.16.213.1:8765, 스크래치 폴더에서 실행)로 VM 에 전달. 사용자가 VM 에서 check_judge.cmd(T-08)·probe.cmd(T-07) 실행 후 결과를 알려 주면 `spikes/UIA_RESULT.md` 에 기록하고 서버를 끈다. VM(Windows 11 ARM, 암호화)은 vmrun 불가·Orca 화면 조작 시 키 입력이 안 들어가 사용자가 직접 조작.
 1. T-06: 사용자가 맥에서 `core/target/release/spell-core probe` 로 Slack·Chrome 읽기 확인
 2. T-07·T-08: Windows 실행 파일 빌드 방법 결정(맥에서 cargo-xwin 교차 빌드 / VM 안에서 Rust 빌드 / GitHub Actions) 후 VM 시험, `spikes/UIA_RESULT.md` 기록
 3. 다음 작업: 감시 루프·알림(경고음·창 흔들기)·처음 실행 시 모델 내려받기·권한 안내·배포·서명

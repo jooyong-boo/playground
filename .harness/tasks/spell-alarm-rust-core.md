@@ -14,10 +14,10 @@
 - [ ] **T-05** Rust 입력 칸 판정 규칙: 역할 또는 서브롤이 `AXSecureTextField`(macOS)이거나 비밀번호 칸 표시(Windows UI Automation `IsPassword`)이면 읽지 않는다
 - [ ] **T-06** macOS 에서 Rust 확인 프로그램으로 Slack·Chrome 입력 칸의 한글이 원문 그대로 읽힌다(1단계 Python 확인과 같은 결과) [수동]
 - [ ] **T-07** Windows(VMware Fusion VM)에서 Rust 확인 프로그램으로 Slack·Chrome 입력 칸의 한글이 원문 그대로 읽히고, 비밀번호 칸은 읽지 않으며, 결과가 `spikes/UIA_RESULT.md` 에 기록되어 있다 [수동]
-- [ ] **T-08** Windows(VM)에서 Rust 판정 엔진이 `bench/fixtures_v2.tsv` 100문장을 macOS 와 같은 결과로 판정하고, p95 가 기록되어 있다 [수동]
+- [ ] **T-09** Windows(VM)에서 Rust 판정 엔진의 `bench/fixtures_v2.tsv` 100문장 탐지율·오탐률이 macOS 와 같고, p95·메모리와 macOS 와 판정이 다른 문장(CPU 구조 ARM·x64 차이로 경계 문장 판정은 다를 수 있음)이 `spikes/UIA_RESULT.md` 에 기록되어 있다 [수동]
 
 ## 단계
 1. 라이선스 확인 — T-01 (불가 항목이 나오면 멈추고 상의)
 2. Rust 판정 엔진 — T-02, T-03, T-04
 3. 글자 읽기 — T-05, T-06, T-07
-4. Windows 판정 — T-08
+4. Windows 판정 — T-09 (2026-12-04 사용자 결정: T-08 'macOS 와 같은 결과' 를 x64·ARM INT8 계산 차이 때문에 완화. fp32 모델·Windows ARM 전용 빌드는 추후 검토)

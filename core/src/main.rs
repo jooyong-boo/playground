@@ -59,13 +59,26 @@ fn judge(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     };
     check("고마워 잘 받았어")?; // 워밍업
     let mut out = std::io::stdout().lock();
+    let (mut flags, mut ms) = (Vec::new(), Vec::new());
     for line in std::io::stdin().lock().lines() {
         let line = line?;
         let start = Instant::now();
         let flag = check(&line)?;
-        writeln!(out, "{}\t{:.1}", u8::from(flag), start.elapsed().as_secs_f64() * 1000.0)?;
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        writeln!(out, "{}\t{elapsed:.1}", u8::from(flag))?;
+        flags.push(flag);
+        ms.push(elapsed);
     }
     writeln!(out, "rss_mb\t{:.0}", max_rss_mb())?;
+    // --expect <파일>: 다른 OS 에서 낸 0/1 판정과 비교해 요약한다 (Windows 확인용)
+    if let Some(path) = arg(args, "--expect") {
+        let expected: Vec<bool> = std::fs::read_to_string(path)?.lines().map(|l| l.trim() == "1").collect();
+        let diff: Vec<usize> = (0..flags.len()).filter(|&i| expected.get(i) != Some(&flags[i])).map(|i| i + 1).collect();
+        ms.sort_by(f64::total_cmp);
+        let pick = |q: f64| ms.get(((ms.len() as f64 * q).ceil() as usize).saturating_sub(1)).copied().unwrap_or(0.0);
+        eprintln!("문장 {}개 / 기준과 다른 판정 {}개 {:?}", flags.len(), diff.len(), diff);
+        eprintln!("p50 {:.0}ms / p95 {:.0}ms / 최대 메모리 {:.0}MB", pick(0.5), pick(0.95), max_rss_mb());
+    }
     Ok(())
 }
 
