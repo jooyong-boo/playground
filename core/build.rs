@@ -2,7 +2,8 @@
 fn main() {
     let dir = std::env::var("KIWI_LIB_DIR").unwrap_or_else(|_| {
         let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        format!("{root}/../vendor/kiwi/mac_arm64/lib")
+        let os = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") { "win_x64" } else { "mac_arm64" };
+        format!("{root}/../vendor/kiwi/{os}/lib")
     });
     println!("cargo:rerun-if-env-changed=KIWI_LIB_DIR");
     println!("cargo:rustc-link-search=native={dir}");
