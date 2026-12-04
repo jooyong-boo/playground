@@ -11,6 +11,8 @@ import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
+from bench.prefilter import prefilter
+
 DICT_PATH = Path.home() / ".cache/spell-alarm/dict/ko"
 MODEL_GLOB = str(Path.home() / ".cache/huggingface/hub/models--hueyjeong--et5-typos-corrector-onnx-q8/snapshots/*")
 ENCODER_GLOB = MODEL_GLOB + "/onnx/encoder_model_quantized.onnx"
@@ -72,25 +74,38 @@ class Et5:
         # ponytail: 과거 키·값 캐시 없는 디코더라 토큰마다 전체를 다시 계산. 느리면 decoder_with_past 로 바꾼다
         self.decoder = ort.InferenceSession(f"{root}/onnx/decoder_model_quantized.onnx")
 
-    def correct(self, text: str) -> str:
+    def correct(self, text: str, beams: int = 1) -> str:
+        """beams=1 이면 그리디. 그 이상이면 빔 탐색(길이 정규화 점수 = 로그확률 합 / 길이)."""
         ids = np.array([self.tokenizer.encode(ET5_PREFIX + text).ids], dtype=np.int64)
         mask = np.ones_like(ids)
         hidden = self.encoder.run(None, {"input_ids": ids, "attention_mask": mask})[0]
-        out = [DECODER_START_ID]
+        alive = [([DECODER_START_ID], 0.0)]
+        done: list[tuple[list[int], float]] = []
         for _ in range(ET5_MAX_NEW_TOKENS):
             logits = self.decoder.run(
                 ["logits"],
                 {
-                    "input_ids": np.array([out], dtype=np.int64),
-                    "encoder_hidden_states": hidden,
-                    "encoder_attention_mask": mask,
+                    "input_ids": np.array([seq for seq, _ in alive], dtype=np.int64),
+                    "encoder_hidden_states": np.repeat(hidden, len(alive), axis=0),
+                    "encoder_attention_mask": np.repeat(mask, len(alive), axis=0),
                 },
-            )[0]
-            nxt = int(logits[0, -1].argmax())
-            if nxt == EOS_ID:
+            )[0][:, -1]
+            logp = logits - np.log(np.exp(logits - logits.max(-1, keepdims=True)).sum(-1, keepdims=True)) - logits.max(-1, keepdims=True)
+            candidates = []
+            for (seq, score), row in zip(alive, logp):
+                for tok in np.argsort(row)[-beams:]:
+                    candidates.append((seq + [int(tok)], score + float(row[tok])))
+            candidates.sort(key=lambda c: c[1], reverse=True)
+            alive = []
+            for seq, score in candidates:
+                (done if seq[-1] == EOS_ID else alive).append((seq, score))
+                if len(alive) == beams:
+                    break
+            if len(done) >= beams or not alive:
                 break
-            out.append(nxt)
-        return self.tokenizer.decode(out[1:], skip_special_tokens=True)
+        finished = done or alive
+        best = max(finished, key=lambda c: c[1] / len(c[0]))[0]
+        return self.tokenizer.decode([t for t in best[1:] if t != EOS_ID], skip_special_tokens=True)
 
 
 @cache
@@ -105,5 +120,34 @@ def normalize(text: str) -> str:
 
 
 def et5_check(text: str, correct=None) -> bool:
+    """거른 글을 교정해 보고, 문장부호를 뺀 결과가 다르면 오류."""
+    text = prefilter(text)
+    if not text:
+        return False
     fix = correct or _et5().correct
     return normalize(text) != normalize(fix(text))
+
+
+KIWI_TYPOS = "basic"  # 기본 오타 후보표만 쓴다 (시험 세트 맞춤 방지, .harness/tasks/spell-alarm-ai-eval2.md)
+
+
+@cache
+def _kiwi():
+    from kiwipiepy import Kiwi
+
+    return Kiwi()
+
+
+def kiwi_check(text: str) -> bool:
+    """오타 후보표·문맥 언어모델로 고친 형태소(typo_cost > 0)가 있으면 오류."""
+    text = prefilter(text)
+    if not text:
+        return False
+    return any(t.typo_cost > 0 for t in _kiwi().tokenize(text, typos=KIWI_TYPOS))
+
+
+ET5_BEAMS = 5  # 원본 모델 카드의 num_beams
+
+
+def et5_beam_check(text: str) -> bool:
+    return et5_check(text, correct=lambda t: _et5().correct(t, beams=ET5_BEAMS))
