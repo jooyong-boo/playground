@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'da-e2e-shots'));
 await fs.mkdir(shots, { recursive: true });
 const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'da-e2e-data-'));
-const env = { ...process.env, DA_USER_DATA: userData, DA_CLI_DIR: path.join(root, 'e2e', 'bin') };
+const env = { ...process.env, DA_USER_DATA: userData, DA_FAKE_CLI: path.join(root, 'tests', 'fixtures', 'fake-cli.mjs') };
 const newFile = path.join(root, 'examples', '주문-새파일.csv');
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -22,7 +22,7 @@ const check = (name, ok, detail = '') => {
 async function launch() {
   // DA_APP_EXEC 를 주면 묶은 설치본 실행 파일로 띄운다(asar 안 경로 확인용)
   const app = process.env.DA_APP_EXEC
-    ? await electron.launch({ executablePath: process.env.DA_APP_EXEC, args: [], env, cwd: root })
+    ? await electron.launch({ executablePath: path.resolve(process.env.DA_APP_EXEC), args: [], env, cwd: root })
     : await electron.launch({ args: [root], env, cwd: root });
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1440, height: 900 });

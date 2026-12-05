@@ -61,6 +61,7 @@ class StepFailed extends Error {
  */
 export class Session {
   private controller?: AbortController;
+  private askController?: AbortController;
   private running?: Promise<void>;
   private restartRequested = false;
   /** 조건이 바뀔 때마다 오른다. 바뀌기 전에 시작한 단계의 결과는 버린다. */
@@ -113,9 +114,12 @@ export class Session {
     this.update({ steps: this.project.steps.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
   }
 
+  /** 저장은 차례로 한다. 한 번 실패해도(파일 잠김 등) 다음 저장이 최신 상태 전체를 다시 쓴다. */
   private persist(): Promise<void> {
     const snapshot = this.project;
-    this.saving = this.saving.then(() => this.deps.store.save(snapshot));
+    this.saving = this.saving.then(() => this.deps.store.save(snapshot)).catch((e: unknown) => {
+      this.addLog(`작업 상태를 저장하지 못했습니다. 다음 단계에서 다시 저장합니다: ${e instanceof Error ? e.message : String(e)}`);
+    });
     return this.saving;
   }
 
@@ -155,6 +159,8 @@ export class Session {
       this.controller = new AbortController();
       await this.runSteps(this.controller.signal, this.generation);
     } while (this.restartRequested);
+    // 다시 시작을 기다리던 중에 멈추기를 누르면 아무 단계도 status 를 바꾸지 않는다
+    if (this.project.status === 'running') await this.afterAbort();
   }
 
   private async runSteps(signal: AbortSignal, gen: number): Promise<void> {
@@ -257,6 +263,7 @@ export class Session {
   stop(): void {
     this.restartRequested = false;
     this.controller?.abort();
+    this.askController?.abort();
   }
 
   /** 조건을 더하고 규칙부터 다시 만든다. 실행 중이면 지금 단계를 끊고 새 조건으로 다시 시작한다. */
@@ -285,7 +292,7 @@ export class Session {
     this.update({ chat: [...this.project.chat, { at: nowIso(), role: 'user', text: q }] });
     const res = await this.deps.callProvider(
       { step: 'explain', prompt: explainPrompt(this.project, q), schema: EXPLAIN_SCHEMA, choice: this.project.provider, cwd: this.project.workspaceDir },
-      new AbortController().signal,
+      (this.askController = new AbortController()).signal,
     );
     const data = res.ok ? (res.data as { answer?: unknown; basis?: unknown }) : undefined;
     const answer = typeof data?.answer === 'string' ? data.answer : `설명을 받지 못했습니다: ${res.ok ? '형식이 맞지 않습니다' : res.failure.message}`;

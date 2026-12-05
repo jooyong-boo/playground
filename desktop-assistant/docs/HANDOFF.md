@@ -27,7 +27,11 @@
 - 설치본: 한글 productName 이면 macOS 에서 시작 직후 SIGTRAP → productName DevAssistant, 표시 이름만 '개발 비서'. 묶은 앱으로 e2e/flow 7개 통과.
 - 증거 파일(스크래치패드): junit-red-keep.xml, junit-green2.xml, e2e-shots/, e2e-packaged/, connect-real/result.json, realflow-evidence/result.json, realflow/requests.log
 
+## 1차 CI·리뷰 후(2026-12-06)
+- CI run 47557932917(커밋 17fa94b): macOS·Windows 테스트 32개 통과, macOS 화면 흐름 7개 통과, 두 OS 설치본(서명 없음) 생성. Windows 화면 실행은 그때까지 없었음 → 가짜 CLI 를 `DA_FAKE_CLI`(앱 Node 로 실행)로 바꿔 두 OS 화면 흐름 + 묶은 설치본 실행 검사를 CI 에 추가.
+- harness-reviewer 지적 반영: Electron 런타임 `_linkedBinding` 격리 구멍(테스트 먼저 실패 확인 후 수정), 저장 체인 고착(동일), 조건 변경 직후 중지 시 running 고착, 도구 결과 오염 시 멈춤, 되돌리기 순서(정리 후 복사·링크 따라가지 않음), 공증 키 파일, before-quit 정리, 질문 호출 중단, 승인 화면 인자 경계·경고 문구, codex 셸·이미지·앱 도구 끄기.
+- 반영 안 함(README 알려진 한계): Windows `.cmd` 명령, 미리보기 중 멈추기 지연, 조건 변경 뒤 이전 단계 부수효과, codex 도구 끄기의 실제 요청 확인.
+
 ## 다음 행동
-1. 커밋·push 후 `gh run watch` 로 macOS·Windows CI 확인, 실패 단계 로그 확인.
-2. harness-reviewer 리뷰 한 번 → 중대 지적 수정 → 테스트 재실행·spec_trace --results.
-3. 보고(항목별 근거·한계) → worker_done 한 번.
+1. 수정 커밋·push 후 CI 재확인(두 OS 화면 흐름·설치본 실행 검사).
+2. 보고(항목별 근거·한계) → worker_done 한 번.

@@ -19,6 +19,8 @@ registerHooks({
 });
 for (const k of ['fetch', 'WebSocket', 'EventSource', 'Request', 'Response', 'Headers', 'FormData']) delete globalThis[k];
 delete process.getBuiltinModule;
+// Electron 을 Node 로 띄우면(ELECTRON_RUN_AS_NODE) _linkedBinding 으로 셸·네트워크 바인딩에 닿을 수 있어 함께 닫는다
+for (const k of ['_linkedBinding', 'binding', 'dlopen']) delete process[k];
 
 const str = (v) => (v === undefined || v === null ? '' : String(v));
 try {

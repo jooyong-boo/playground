@@ -97,9 +97,20 @@ export class WorkspaceGuard {
 
   private async restoreTree(changeSetId: string): Promise<string[]> {
     const src = path.join(this.dir(changeSetId), 'tree');
-    const entries = await fs.readdir(this.root);
-    await Promise.all(entries.map((e) => fs.rm(path.join(this.root, e), { recursive: true, force: true })));
-    await fs.cp(src, this.root, { recursive: true, verbatimSymlinks: true });
+    // 덮어쓰기 전에 백업에 없던 것·심볼릭 링크·종류가 바뀐 것만 지운다. 링크를 따라 폴더 밖에 쓰지 않고,
+    // 잠긴 파일(엑셀로 열어 둔 결과 등) 때문에 작업 폴더가 반쯤 지워진 채로 남지 않게 한다.
+    await this.clearForRestore(src, this.root);
+    await fs.cp(src, this.root, { recursive: true, force: true, verbatimSymlinks: true });
     return fs.readdir(this.root);
+  }
+
+  private async clearForRestore(src: string, dst: string): Promise<void> {
+    for (const e of await fs.readdir(dst, { withFileTypes: true })) {
+      const from = path.join(src, e.name);
+      const kept = await fs.lstat(from).catch(() => null);
+      const same = kept && !e.isSymbolicLink() && !kept.isSymbolicLink() && kept.isDirectory() === e.isDirectory();
+      if (!same) await fs.rm(path.join(dst, e.name), { recursive: true, force: true });
+      else if (e.isDirectory()) await this.clearForRestore(from, path.join(dst, e.name));
+    }
   }
 }

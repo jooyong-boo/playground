@@ -35,8 +35,7 @@ jobs:
       - run: npm run typecheck
       - name: 단위·통합 테스트 (JUnit)
         run: npx vitest run --reporter=default --reporter=junit --outputFile.junit=../junit-${{ matrix.os }}.xml
-      - name: 화면 흐름 검사 (가짜 CLI, macOS)
-        if: runner.os == 'macOS'
+      - name: 화면 흐름 검사 (가짜 CLI)
         run: npm run build && node e2e/flow.mjs ../e2e-shots
       - uses: actions/upload-artifact@v4
         if: always()
@@ -64,12 +63,19 @@ jobs:
           cache-dependency-path: desktop-assistant/package-lock.json
       - run: npm ci
       # 서명 비밀값이 있으면 서명·공증하고, 없으면 서명 없이 만들어 설치본이 만들어지는지만 본다. 게시하지 않는다.
+      # 공증 도구는 .p8 파일 경로를 받으므로 비밀값 내용을 러너 임시 파일로 쓴다
+      - name: 공증 키 파일 준비
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -n "$P8" ]; then printf '%s' "$P8" > "$RUNNER_TEMP/AuthKey.p8"; echo "APPLE_API_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"; fi
       - name: 설치본 만들기 (게시 안 함)
         run: npm run dist
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -84,6 +90,19 @@ jobs:
       - name: 만든 파일 목록
         shell: bash
         run: ls -la release | grep -E '\.(dmg|zip|exe|yml|blockmap)$'
+      # 묶은 설치본(asar)을 실제로 띄워 같은 화면 흐름을 돈다
+      - name: 설치본 실행 검사 (가짜 CLI)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then exe=release/win-unpacked/DevAssistant.exe
+          else exe="$(ls -d release/mac-arm64/*.app release/mac/*.app 2>/dev/null | head -1)/Contents/MacOS/DevAssistant"; fi
+          DA_APP_EXEC="$exe" node e2e/flow.mjs ../e2e-packaged
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packaged-shots-${{ matrix.os }}
+          path: e2e-packaged/
+          retention-days: 7
 
   release:
     name: 서명된 릴리스 초안
@@ -105,13 +124,20 @@ jobs:
       - name: 서명 비밀값 확인
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then test -n "${{ secrets.MAC_CSC_LINK }}" && test -n "${{ secrets.APPLE_API_KEY_ID }}"; else test -n "${{ secrets.AZURE_TENANT_ID }}${{ secrets.WIN_CSC_LINK }}"; fi
+          if [ "$RUNNER_OS" = macOS ]; then test -n "${{ secrets.MAC_CSC_LINK }}" && test -n "${{ secrets.APPLE_API_KEY_P8 }}" && test -n "${{ secrets.APPLE_API_KEY_ID }}"; else test -n "${{ secrets.AZURE_TENANT_ID }}${{ secrets.WIN_CSC_LINK }}"; fi
+      # 공증 도구는 .p8 파일 경로를 받으므로 비밀값 내용을 러너 임시 파일로 쓴다
+      - name: 공증 키 파일 준비
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -n "$P8" ]; then printf '%s' "$P8" > "$RUNNER_TEMP/AuthKey.p8"; echo "APPLE_API_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"; fi
       - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}

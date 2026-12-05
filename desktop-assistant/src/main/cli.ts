@@ -47,7 +47,10 @@ function electronNode(): Record<string, string> {
 
 /** 실행할 수 있는 CLI 를 찾는다. 앱이 설치한 것 → 공식 설치 위치 → PATH 순. 없으면 null. */
 export function findCli(name: CliName, p: CliPaths): ResolvedCli | null {
-  // 다른 위치의 CLI 를 쓰고 싶을 때(자동 화면 검사 등) DA_CLI_DIR 을 먼저 본다
+  // 자동 화면 검사: 가짜 CLI 스크립트를 앱에 든 Node 로 실행한다(셸 래퍼가 없는 Windows 에서도 돈다)
+  const fake = process.env.DA_FAKE_CLI;
+  if (fake && fs.existsSync(fake)) return { command: process.execPath, prefixArgs: [fake, name], env: electronNode() };
+  // 다른 위치의 CLI 를 쓰고 싶을 때(실제 요청 수 세기 등) DA_CLI_DIR 을 먼저 본다
   const custom = process.env.DA_CLI_DIR && path.join(process.env.DA_CLI_DIR, exe(name));
   if (custom && fs.existsSync(custom)) return { command: custom, prefixArgs: [] };
   const npm = NPM_PACKAGES[name];

@@ -71,12 +71,16 @@ export function childEnv(baseEnv: NodeJS.ProcessEnv, extra: Record<string, strin
 }
 
 const PRINT_TIMEOUT = '900s';
+// codex 의 -s read-only 는 쓰기만 막고 모델이 만든 읽기 셸 명령은 승인 없이 돌린다. 그래서 도구 자체를 끈다.
+// `-c features.x=false` 는 모르는 이름을 무시하므로 codex 판이 달라도 실행이 깨지지 않는다(`--disable` 은 오류).
+const CODEX_NO_TOOLS = ['shell_tool', 'unified_exec', 'view_image', 'apps', 'browser_use', 'in_app_browser', 'image_generation']
+  .flatMap((f) => ['-c', `features.${f}=false`]);
 
 function argsFor(cli: CliName, i: InvocationInput): string[] {
   switch (cli) {
     case 'codex':
       return ['exec', '--json', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '-s', 'read-only',
-        '--output-schema', i.schemaFile, '-o', i.outputFile, '-C', i.cwd, i.prompt];
+        ...CODEX_NO_TOOLS, '--output-schema', i.schemaFile, '-o', i.outputFile, '-C', i.cwd, i.prompt];
     case 'claude':
       return ['-p', i.prompt, '--output-format', 'json', '--json-schema', JSON.stringify(i.schema), '--tools', '',
         '--no-session-persistence', '--strict-mcp-config'];

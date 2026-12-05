@@ -45,4 +45,25 @@ describe('다시 열기와 재실행', () => {
     expect(again.runs.at(-1)!.inputFile).toBe(SAMPLE2);
     expect(path.dirname(run.outputFile)).toBe(path.join(h.workspace, '결과'));
   });
+
+  it('[task:desktop-assistant:T-05] 저장이 한 번 실패해도 이후 진행은 계속 저장돼 다시 열 때 복원된다', async () => {
+    const h = await harness();
+    const s = await h.newSession();
+    const realSave = h.store.save.bind(h.store);
+    let failed = false;
+    h.store.save = async (p) => {
+      if (!failed && p.steps.find((x) => x.id === 'plan')?.status === 'done') {
+        failed = true; // 백신·색인기가 파일을 잡은 것처럼 한 번 실패한다
+        throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+      }
+      return realSave(p);
+    };
+    await s.start().catch(() => undefined);
+    await s.whenIdle();
+    expect(failed).toBe(true);
+    expect(s.project.status).toBe('done');
+    const again = await new ProjectStore(h.store.dir).load(s.project.id);
+    expect(again.status).toBe('done');
+    expect(again.runs.length).toBe(1);
+  });
 });

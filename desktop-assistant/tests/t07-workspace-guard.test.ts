@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CommandGate, CommandNotApprovedError } from '../src/core/commands.js';
@@ -91,10 +92,19 @@ describe('작업 폴더·명령 권한 통제와 복구', () => {
       expect(i, key).toBeGreaterThanOrEqual(0);
       expect(inv.args[i + 1], key).toBe(pair[1]);
       expect(inv.args.filter((a) => banned.test(a)), key).toEqual([]);
+      // codex 의 read-only 는 읽기 셸 명령을 허용하므로 셸·이미지 읽기·연결 앱 도구 자체를 끈다
+      if (provider === 'codex') {
+        for (const f of ['shell_tool', 'unified_exec', 'view_image', 'apps']) expect(inv.args.join(' '), f).toContain(`-c features.${f}=false`);
+      }
     }
   });
 
-  it('[task:desktop-assistant:T-07] 만든 도구는 파일 쓰기·외부 파일 읽기·명령 실행·네트워크가 막힌 채로 돈다', async () => {
+  // 앱은 Electron 실행 파일을 Node 로 써서(ELECTRON_RUN_AS_NODE) 도구를 돌리므로 두 런타임 모두 본다
+  const runtimes = [
+    { name: 'Node', node: undefined },
+    { name: 'Electron', node: { command: createRequire(import.meta.url)('electron') as string, env: { ELECTRON_RUN_AS_NODE: '1' } } },
+  ];
+  it.each(runtimes)('[task:desktop-assistant:T-07] 만든 도구는 파일 쓰기·외부 파일 읽기·명령 실행·네트워크가 막힌 채로 돈다 ($name)', async ({ node }) => {
     const { ws, outside } = await setup();
     const toolFile = path.join(ws, 'tool.js');
     const target = path.join(outside, 'leak.txt');
@@ -113,11 +123,13 @@ describe('작업 폴더·명령 권한 통제와 복구', () => {
           if (!P.getBuiltinModule('net')) throw 0;
         });
         tryIt('바인딩', () => P.binding('fs'));
+        tryIt('링크 바인딩', () => { if (!P._linkedBinding('electron_common_shell')) throw 0; });
+        tryIt('애드온', () => P.dlopen({ exports: {} }, P.execPath));
         return [{ row: {}, label: '결과', reason: out.join(',') }];
       }`,
     );
-    const [res] = await runTool({ toolFile, rows: [], options: {} });
-    expect(res.reason).toBe('쓰기:막힘,읽기:막힘,명령:막힘,네트워크:막힘,바인딩:막힘');
+    const [res] = await runTool({ toolFile, rows: [], options: {}, node });
+    expect(res.reason).toBe('쓰기:막힘,읽기:막힘,명령:막힘,네트워크:막힘,바인딩:막힘,링크 바인딩:막힘,애드온:막힘');
     expect(await exists(target)).toBe(false);
   });
 

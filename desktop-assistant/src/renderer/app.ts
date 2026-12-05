@@ -255,7 +255,7 @@ async function renderNew(): Promise<void> {
       h('button', { type: 'button', class: 'btn ghost', onclick: async () => { const f = await call<string | null>('dialog:pickFile'); if (f) setFile(f); } }, '파일 고르기'),
       examples[0] && h('button', { type: 'button', class: 'btn ghost', onclick: () => { setFile(examples.find((e) => e.includes('예시')) ?? examples[0]); request.value ||= '주문 파일에서 배송이 늦은 주문을 찾고 왜 늦었는지 알려줘'; } }, '예시 주문 파일 쓰기'),
     ),
-    h('span', { class: 'label' }, '작업 폴더 (도구와 결과가 저장되는 곳 · AI 는 이 폴더 밖을 바꿀 수 없습니다)'),
+    h('span', { class: 'label' }, '작업 폴더 (도구와 결과가 저장되는 곳 · AI 는 이 폴더 밖을 바꿀 수 없습니다. 내가 승인한 명령만 예외)'),
     h('div', { class: 'pick' }, folderLabel, h('button', { type: 'button', class: 'btn ghost', onclick: async () => { const f = await call<string | null>('dialog:pickFolder'); if (f) setFolder(f); } }, '폴더 바꾸기')),
     h('label', {}, '쓸 AI'),
     provider,
@@ -375,12 +375,12 @@ function commandsCard(p: Project, commands: PendingCommand[]): HTMLElement | nul
     'section',
     { class: 'card warn' },
     h('h2', {}, '승인이 필요한 명령'),
-    h('p', { class: 'small' }, 'AI 가 실행하자고 제안한 명령입니다. 승인하기 전에는 실행하지 않고, 실행 전 작업 폴더를 백업합니다.'),
+    h('p', { class: 'small' }, 'AI 가 실행하자고 제안한 명령입니다. 승인하기 전에는 실행하지 않고, 실행 전 작업 폴더를 백업합니다. 승인한 명령은 이 컴퓨터에서 그대로 실행되니 작업 폴더 밖도 바꿀 수 있습니다. 모르는 명령은 거절하세요.'),
     ...open.map((c) =>
       h(
         'div',
         { class: 'command' },
-        h('code', {}, [c.command, ...c.args].join(' ')),
+        h('code', {}, [c.command, ...c.args].map((a) => (/^[\\w./:=@-]+$/.test(a) ? a : JSON.stringify(a))).join(' ')),
         h('p', { class: 'small' }, c.reason),
         h('div', { class: 'row-actions' },
           h('button', { type: 'button', class: 'btn', onclick: async () => { await call('commands:approve', p.id, c.id); void renderProject(); } }, '승인하고 실행'),

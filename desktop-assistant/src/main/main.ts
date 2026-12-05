@@ -250,7 +250,12 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('window-all-closed', () => {
+// Cmd+Q·업데이트 설치처럼 창 닫힘 없이 끝나는 경로에서도 실행 중인 AI CLI 를 남기지 않는다(사용량 낭비 방지)
+const stopAll = () => {
   for (const { session } of sessions.values()) session.stop();
+};
+app.on('before-quit', stopAll);
+app.on('window-all-closed', () => {
+  stopAll();
   if (process.platform !== 'darwin') app.quit();
 });
