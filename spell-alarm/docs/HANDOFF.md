@@ -1,4 +1,38 @@
-# 인계 (2026-12-04)
+# 인계 (2026-12-04, 2026-12-06 갱신)
+
+## 이어갈 작업 (2026-12-06, playground/spell-alarm 으로 옮긴 뒤)
+- 작업 위치: 이 폴더(`playground/spell-alarm`)만 쓴다. 원래 레포 `jooyong-boo/spelling-checker` 는 폐기(2026-12-06 사용자 결정). 커밋 9개는 subtree 로 이 폴더에 들어 있다.
+- 준비: git 에 없는 `vendor/`(Kiwi·onnxruntime 라이브러리)는 로컬에서 이 폴더로 복사해 둠. 새 컴퓨터면 Kiwi v0.25.0 릴리스(mac_arm64·win_x64)를 `vendor/kiwi/` 에 풀어야 빌드된다. Python 은 `uv sync`, 테스트는 이 폴더에서 `uv run pytest`, Rust 는 `core/` 에서 `cargo build`.
+- 하네스 작업 기준 파일은 `spell-alarm/.harness/tasks` 에 있어, 이 폴더를 열어야 진행 표시가 보인다.
+
+### 1. 사용자 확인 남은 수동 항목
+| 작업 | 항목 | 확인할 것 |
+|---|---|---|
+| app | T-04 | `dist/` 의 `spell-alarm.app` 더블클릭 → 메뉴 막대 `맞춤`, 손쉬운 사용 목록에 `spell-alarm`, 메뉴 5개 동작 (터미널의 `spell-core` 는 먼저 끔) |
+| app | T-05 | Windows: 콘솔 창 없이 알림 영역 아이콘·메뉴, 첫 실행 모델 받기 때도 창 없음 |
+| jamo | T-04 | Orca·Terminal 의 Claude Code 입력 칸에서 낱자 오탐 없음 |
+| history | T-07 | 소리 없이 말풍선, [오탐]·[적용]·[✕] 가 history.tsv 에 반영 |
+| study | T-05 | 메뉴 [공부 노트 열기] 의 study.html 이 읽기 좋음 |
+| bubble-actions | T-03~T-05 | Slack·Chrome [적용], Windows 같은 동작 (카카오톡 T-06 은 AXValue 로 넣어 확인함) |
+| 그 밖 | | overlay T-04~06, watch T-06~08, rust-core T-01·T-06·T-07·T-09 (주로 Windows VM) |
+
+### 2. 리뷰 사소 지적 (고칠지 사용자 결정)
+- 시작 중 [감시 끄기] → 시작 뒤 상태 줄이 "감시 중"으로 보임 (`core/src/app.rs` start 끝에서 `shell.on` 반영)
+- 오류 상태에서 감시 끄면 오류 글이 남음 (Toggle 에서 정리)
+- Windows `Uia::new` 실패 시 메뉴에 오류 없이 종료 (start 안으로 옮기기)
+- 내려받기 중 [종료] → curl 자식·`.part` 남을 수 있음
+- Windows 트레이: 숨은 창이 NOACTIVATE·TRANSPARENT 스타일이라 메뉴 바깥 클릭으로 안 닫힐 수 있음, `WM_NULL`·`TaskbarCreated` 처리 없음 (트레이 전용 일반 숨은 창으로)
+- macOS 메뉴 동작이 늦게 오면 다음 이벤트까지 밀릴 수 있음 (pump 끝에서 `picked()` 한 번 더)
+- `count`·`record` 쓰기 실패가 앱에서 안 보임, `main.rs` 머리 주석 "저장하지 않는다" 낡음
+- 앞선 지적: 늦게 반영하는 앱에서 두 번 바뀜, 선택 확인 안 함, 커서 기준 OS 별 차이, [적용] 실패해도 줄이 빠짐, 칸 키가 느슨함 (아래 5번 참고)
+
+### 3. 배포 마무리
+- 서드파티 고지문(et5·Kiwi·onnxruntime) 동봉 — rust-core T-01
+- 서명·공증 (지금은 임시 서명이라 다시 빌드하면 손쉬운 사용 권한을 다시 켜야 할 수 있음)
+- 로그인 시 자동 실행
+
+### 4. 정확도 개선
+- history.tsv 가 쌓이면 `spell-core history-eval <history.tsv> --et5 <폴더> --kiwi <폴더>` 로 오탐이 지금도 걸리는지 다시 판정. 놓침·오탐 중 무엇이 많은지 보고 방향을 정한다(사용자 답 대기 질문).
 
 ## 사용자 결정·제약 (원문 요지)
 - "나만 쓰는게 아니라 macos, windows에서도 쓰기를 바라고 로컬 설정이 안되어있는 사람들은 스크립트나 모델 설정까지 안내해주고 싶은데"
@@ -62,13 +96,13 @@
    - 알려진 한계: 틀린 말은 문장부호를 뺀 어절이라 문장부호가 낀 구간(예: "됬다, 구지")은 글에서 못 찾아 [적용] 이 아무것도 안 한다(터미널에 안내). AXSelectedText 를 받아들인 척하고 80ms 뒤에 반영하는 앱이면 두 번 바뀔 수 있다. 선택이 실제로 잡혔는지는 확인하지 않는다(앱이 성공만 돌려주면 커서 자리에 끼워 넣을 수 있음). [적용] 이 실패해도 그 줄은 말풍선에서 빠진다. 칸 키가 앱+역할이라 같은 앱의 다른 칸(Slack 본문↔스레드)으로 옮겨도 같은 틀린 말이 있으면 말풍선이 남는다. macOS 키 입력 경로(Slack·Chrome 에서 쓰일 수 있음)는 미검증.
    - 카카오톡(2026-12-05 확인): 입력 칸은 일반 AXTextArea(AXValue 읽기·바꾸기, AXBoundsForRange 지원). 시스템 전체 AXFocusedApplication 은 -25204 로 실패하지만 창 겹침 순서로 카카오톡을 찾는다. 빈 입력 칸에 AXValue 로 틀린 문장을 넣으면 3초 안에 말풍선이 뜨고, [적용] 으로 첫 틀린 말만 바뀌고 남은 줄이 다시 뜨며, [✕] 로 닫히고 카카오톡이 맨 앞에 남았다(시험 뒤 칸 비움). 직접 쳤을 때는 미확인.
    - Chrome·Slack [적용] 은 미확인(자동 시험으로 Chrome 새 창을 못 열어 중단).
-6. (2026-12-05, 커밋 5947ff0 뒤) 네 작업 확정·자동 항목 모두 통과(미커밋):
+6. (2026-12-05, 커밋 17063bc) 네 작업 확정·자동 항목 모두 통과:
    - `.harness/tasks/spell-alarm-jamo.md`: 터미널(Orca Claude Code 칸) 화면 글에 입력기 조합 중 낱자가 섞여 오탐(`수ㅗㅇ동 ㅎ확인 → 수동 ㅎ 확인`, `ㅇㅇ → ㅇㅇ`). 낱자만 된 어절 지우기, 낱자+완성 글자 섞인 문장 판정 안 함, 바뀐 게 없는 항목 제외. Rust `core/src/prefilter.rs` 와 Python 거르기(bench) 를 함께 고쳐야 함(rust-core T-04 동등성 테스트).
    - `.harness/tasks/spell-alarm-history.md`: 사용자 원문 "소리는 안나오게 해도될듯", "히스토리 남겨서 잘못 분석한것들 개선할 수 있게 해". 경고음 제거 + 알림 난 문장만 로컬 history.tsv 기록(반응: 적용/닫음/오탐) + `history-eval` 로 오탐 재판정. 기존 "읽은 글은 어디에도 남기지 않는다" 제약을 이 범위로 바꾸는 것이라 사용자 확인 필요.
    - `.harness/tasks/spell-alarm-study.md`: 원문 "틀린 맞춤법들 정리해서 나중에 나 스스로도 공부할 수 있게 정리해주고 일일 점수같은걸 낼 수 있게도 해줘" → 날짜별 판정 수·틀린 수(숫자만), 점수=100×(1−틀림/판정), 공부 노트 study.html. history 다음.
    - `.harness/tasks/spell-alarm-app.md`: 원문 "지금은 터미널로하는데 따로 프로그램으로 할 수 있게 만들어줘" → macOS 메뉴 막대 .app, Windows 트레이 exe(콘솔 없음).
    - 권장 순서: jamo → history → study → app. 사용자가 네 개 모두 "확정 루프"(2026-12-05). 루프 대상 4개, 상한 8.
-   - 진행(미커밋): jamo T-01~03, history T-01~06, study T-01~04, app T-01~03 테스트 통과(전체 48개), 루프 리뷰 마침.
+   - 진행: jamo T-01~03, history T-01~06, study T-01~04, app T-01~03 테스트 통과(전체 48개), 루프 리뷰 마침.
      - app: `core/src/app.rs`(아이콘 먼저 → 내려받기 스레드·진행을 메뉴 첫 줄 → 권한 대기도 pump → 감시, 시작 실패는 메뉴에 오류 띄우고 [종료] 대기), `core/src/tray.rs`(메뉴 글 순수 함수, `spell-core menu <폴더> <날짜> [--off] [--status ..]`), macOS NSStatusItem(`맞춤`, 경고면 `맞춤 !`), Windows Shell_NotifyIconW + `windows_subsystem="windows"`(하위 명령은 AttachConsole), curl·tar 는 CREATE_NO_WINDOW. 배포: `spell-alarm.app`(LSUIElement, 임시 서명).
      - 리뷰 사소 지적(안 고침): 시작 중 [감시 끄기] 누르면 시작 뒤 상태 줄이 "감시 중"으로 보임 / Error 상태에서 끄면 오류 글이 남음 / Windows `Uia::new` 실패는 메뉴 대신 그냥 종료 / 내려받기 중 [종료] 하면 curl 자식·.part 가 남을 수 있음 / Windows 트레이 창이 NOACTIVATE·TRANSPARENT 스타일이라 메뉴 바깥 클릭으로 안 닫힐 수 있고, WM_NULL·TaskbarCreated 처리 없음 / macOS 메뉴 동작이 늦게 오면 다음 이벤트까지 밀릴 수 있음 / `count`·`record` 의 eprintln 은 앱에서 안 보임 / main.rs 머리 주석 "저장하지 않는다" 낡음.
      - 알려진 한계: 임시 서명이라 다시 빌드하면 손쉬운 사용 권한을 다시 켜야 할 수 있음.
