@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'" />
+    <title>개발 비서</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <aside class="side" aria-label="이동">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">비</span>
+          <div>
+            <strong>개발 비서</strong>
+            <small>말로 업무 도구 만들기</small>
+          </div>
+        </div>
+        <nav class="side-nav">
+          <button type="button" class="nav-btn" data-nav="new">＋ 새 도구 만들기</button>
+          <button type="button" class="nav-btn" data-nav="connect">AI 연결</button>
+        </nav>
+        <h2 class="side-title">내 프로젝트</h2>
+        <ul id="project-list" class="project-list"></ul>
+        <div id="update-banner" class="update" hidden></div>
+        <small id="version" class="version"></small>
+      </aside>
+      <main id="view" class="view" tabindex="-1"></main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

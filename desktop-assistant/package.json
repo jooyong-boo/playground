@@ -1,0 +1,32 @@
+{
+  "name": "desktop-assistant",
+  "productName": "DevAssistant",
+  "version": "0.1.0",
+  "description": "비개발자가 자연어로 업무 도구를 만들고 다시 쓰는 데스크톱 앱",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.mjs",
+  "author": "boo",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "dist": "npm run build && electron-builder --config electron-builder.config.cjs --publish never",
+    "release": "npm run build && electron-builder --config electron-builder.config.cjs --publish always"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "2.1.2",
+    "electron-updater": "6.8.11",
+    "npm": "11.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "^1.65.2",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

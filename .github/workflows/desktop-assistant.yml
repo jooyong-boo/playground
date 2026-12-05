@@ -1,0 +1,125 @@
+name: desktop-assistant
+
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['desktop-assistant/**', '.github/workflows/desktop-assistant.yml']
+    tags: ['desktop-assistant-v*']
+  pull_request:
+    paths: ['desktop-assistant/**', '.github/workflows/desktop-assistant.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: desktop-assistant
+
+jobs:
+  test:
+    name: 테스트 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop-assistant/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: 단위·통합 테스트 (JUnit)
+        run: npx vitest run --reporter=default --reporter=junit --outputFile.junit=../junit-${{ matrix.os }}.xml
+      - name: 화면 흐름 검사 (가짜 CLI, macOS)
+        if: runner.os == 'macOS'
+        run: npm run build && node e2e/flow.mjs ../e2e-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report-${{ matrix.os }}
+          path: |
+            junit-${{ matrix.os }}.xml
+            e2e-shots/
+          retention-days: 7
+
+  package:
+    name: 설치본 만들기 (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop-assistant/package-lock.json
+      - run: npm ci
+      # 서명 비밀값이 있으면 서명·공증하고, 없으면 서명 없이 만들어 설치본이 만들어지는지만 본다. 게시하지 않는다.
+      - name: 설치본 만들기 (게시 안 함)
+        run: npm run dist
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGN_ENDPOINT: ${{ secrets.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ secrets.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ secrets.AZURE_SIGN_PROFILE }}
+          AZURE_SIGN_PUBLISHER: ${{ secrets.AZURE_SIGN_PUBLISHER }}
+      - name: 만든 파일 목록
+        shell: bash
+        run: ls -la release | grep -E '\.(dmg|zip|exe|yml|blockmap)$'
+
+  release:
+    name: 서명된 릴리스 초안
+    # desktop-assistant-v* 태그에서만, 서명 비밀값이 모두 있을 때만 초안(draft) 릴리스를 만든다
+    if: startsWith(github.ref, 'refs/tags/desktop-assistant-v')
+    needs: package
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: 서명 비밀값 확인
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then test -n "${{ secrets.MAC_CSC_LINK }}" && test -n "${{ secrets.APPLE_API_KEY_ID }}"; else test -n "${{ secrets.AZURE_TENANT_ID }}${{ secrets.WIN_CSC_LINK }}"; fi
+      - run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGN_ENDPOINT: ${{ secrets.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ secrets.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ secrets.AZURE_SIGN_PROFILE }}
+          AZURE_SIGN_PUBLISHER: ${{ secrets.AZURE_SIGN_PUBLISHER }}
