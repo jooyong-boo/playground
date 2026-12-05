@@ -32,6 +32,12 @@
 - harness-reviewer 지적 반영: Electron 런타임 `_linkedBinding` 격리 구멍(테스트 먼저 실패 확인 후 수정), 저장 체인 고착(동일), 조건 변경 직후 중지 시 running 고착, 도구 결과 오염 시 멈춤, 되돌리기 순서(정리 후 복사·링크 따라가지 않음), 공증 키 파일, before-quit 정리, 질문 호출 중단, 승인 화면 인자 경계·경고 문구, codex 셸·이미지·앱 도구 끄기.
 - 반영 안 함(README 알려진 한계): Windows `.cmd` 명령, 미리보기 중 멈추기 지연, 조건 변경 뒤 이전 단계 부수효과, codex 도구 끄기의 실제 요청 확인.
 
-## 다음 행동
-1. 수정 커밋·push 후 CI 재확인(두 OS 화면 흐름·설치본 실행 검사).
-2. 보고(항목별 근거·한계) → worker_done 한 번.
+## 최종 CI(2026-12-06, run 47559672451, 커밋 e02674f) — 모두 통과
+- macOS·Windows: vitest 35개 통과, 화면 흐름(가짜 CLI) 7/7, 묶은 설치본(asar) 실행 7/7. 설치본: mac dmg·zip(arm64·x64)+latest-mac.yml, win NSIS(x64·arm64·통합)+latest.yml, 모두 서명 없음.
+- 2차 CI(47559471079)에서 Windows 만 '다시 열면 복원' 실패 → 화면이 저장보다 먼저 바뀌어 종료 직후 마지막 저장이 사라짐. before-quit 에서 남은 저장 대기 + Windows rename 재시도로 수정.
+
+## 다음 행동(남은 것: 사람·자격증명이 필요한 항목)
+- T-01: 서명 비밀값(MAC_CSC_LINK·APPLE_API_KEY_P8 등 / AZURE_* 또는 WIN_CSC_LINK) 등록 후 새 사용자 계정에서 설치 확인.
+- T-02: 브라우저 로그인 버튼·ACP authenticate 실제 실행, API 키 경로 실제 호출(과금 승인 필요), codex 도구 끄기 실제 요청 확인.
+- T-08: 태그로 초안 릴리스 두 판을 만든 뒤 업데이트 적용·기존 프로젝트 재실행.
+- T-09: 비개발자 본인의 사용 확인.
