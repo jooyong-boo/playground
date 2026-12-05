@@ -311,6 +311,12 @@ export class Session {
   }
 
   /** 만든 도구를 새 입력 파일로 다시 실행한다. AI 를 부르지 않는다. */
+  /** 진행 중인 실행이 끝나고 남은 저장이 디스크에 닿을 때까지 기다린다(앱 종료 전). */
+  async flush(): Promise<void> {
+    await this.running?.catch(() => undefined);
+    await this.saving;
+  }
+
   async rerun(inputFile: string): Promise<RunRecord> {
     const record = await this.execute(inputFile);
     await this.persist();

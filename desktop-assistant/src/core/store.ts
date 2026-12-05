@@ -5,6 +5,24 @@ import type { Redactor } from './secrets.js';
 import { PROJECT_SCHEMA_VERSION, type Project } from './types.js';
 
 const SAFE_ID = /^[\w-]+$/;
+// Windows 에서 백신·색인기가 막 쓴 파일을 잠깐 잡으면 rename 이 EPERM·EBUSY 로 실패한다. 잠시 뒤 다시 한다.
+// ponytail: 짧은 잠금만 다룬다(최대 약 1.8초). 계속 잠겨 있으면 오류를 그대로 올린다.
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RENAME_TRIES = 8;
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fs.rename(from, to);
+    } catch (e) {
+      if (i >= RENAME_TRIES || !RENAME_RETRY_CODES.has((e as NodeJS.ErrnoException).code ?? '')) {
+        await fs.rm(from, { force: true });
+        throw e;
+      }
+      await new Promise((r) => setTimeout(r, 50 * i));
+    }
+  }
+}
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -50,7 +68,7 @@ export class ProjectStore {
     const target = this.file(p.id);
     const tmp = `${target}.${randomUUID()}.tmp`;
     await fs.writeFile(tmp, this.serialize(p));
-    await fs.rename(tmp, target);
+    await renameWithRetry(tmp, target);
   }
 
   async load(id: string): Promise<Project> {

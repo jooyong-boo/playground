@@ -254,7 +254,19 @@ app.whenReady().then(() => {
 const stopAll = () => {
   for (const { session } of sessions.values()) session.stop();
 };
-app.on('before-quit', stopAll);
+// 화면은 저장보다 먼저 바뀌므로, 결과를 본 직후 끄더라도 남은 저장을 마치고 끝낸다(오래 걸리면 기다리지 않는다)
+const QUIT_SAVE_WAIT_MS = 5_000;
+let savedBeforeQuit = false;
+app.on('before-quit', (event) => {
+  stopAll();
+  if (savedBeforeQuit) return;
+  event.preventDefault();
+  const flushed = Promise.all([...sessions.values()].map(({ session }) => session.flush()));
+  void Promise.race([flushed, new Promise((r) => setTimeout(r, QUIT_SAVE_WAIT_MS))]).finally(() => {
+    savedBeforeQuit = true;
+    app.quit();
+  });
+});
 app.on('window-all-closed', () => {
   stopAll();
   if (process.platform !== 'darwin') app.quit();
