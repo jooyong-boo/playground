@@ -1,15 +1,18 @@
 //! macOS 화면 표시: 포커스를 뺏지 않는 패널(말풍선·화면 테두리).
-//! 말풍선의 [적용]·[✕] 만 눌리고, 눌러도 이 앱이 앞으로 나오지 않아(NonactivatingPanel) 원래 앱 칸에 포커스가 남는다.
+//! 말풍선의 [적용]·[오탐]·[✕] 만 눌리고, 눌러도 이 앱이 앞으로 나오지 않아(NonactivatingPanel) 원래 앱 칸에 포커스가 남는다.
 //! 전체 화면 앱(Slack 등) 위에도 뜨도록 모든 Space·전체 화면 보조 창으로 둔다.
+//! 메뉴 막대 아이콘(NSStatusItem)과 그 메뉴도 여기서 만든다.
 use crate::hint::{self, Action, Rect};
+use crate::tray::Command;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSEventMask, NSEventType, NSFont, NSPanel,
-    NSScreen, NSStatusWindowLevel, NSTextField, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSEventMask, NSEventType, NSFont, NSMenu,
+    NSMenuItem, NSPanel, NSScreen, NSStatusBar, NSStatusItem, NSStatusWindowLevel, NSTextField, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
-use std::cell::RefCell;
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSObject, NSPoint, NSRect, NSSize, NSString};
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 const PAD: f64 = 10.0;
@@ -17,6 +20,42 @@ const ROW_GAP: f64 = 6.0;
 const COL_GAP: f64 = 14.0;
 const EDGE: f64 = 6.0;
 const FONT_SIZE: f64 = 15.0;
+const VARIABLE_LENGTH: f64 = -1.0; // NSVariableStatusItemLength
+const ICON: &str = "맞춤";
+
+thread_local! {
+    /// 메뉴에서 누른 항목 번호(tag)
+    static PICKED: Cell<Option<isize>> = const { Cell::new(None) };
+}
+
+define_class!(
+    /// 메뉴 항목을 누르면 불리는 대상
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SpellAlarmMenuTarget"]
+    struct MenuTarget;
+
+    impl MenuTarget {
+        #[unsafe(method(clicked:))]
+        fn clicked(&self, sender: &NSMenuItem) {
+            PICKED.with(|p| p.set(Some(sender.tag())));
+        }
+    }
+);
+
+impl MenuTarget {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
+/// 메뉴 막대 아이콘과 지금 메뉴 글
+struct Tray {
+    item: Retained<NSStatusItem>,
+    target: Retained<MenuTarget>,
+    menu: RefCell<Vec<(String, Option<Command>)>>,
+    warn: Cell<bool>,
+}
 
 pub struct Overlay {
     mtm: MainThreadMarker,
@@ -26,6 +65,7 @@ pub struct Overlay {
     /// 지금 말풍선의 글 조각들과 누를 수 있는 자리(창 안 좌표, 왼쪽 아래 원점)
     labels: RefCell<Vec<Retained<NSTextField>>>,
     hits: RefCell<Vec<(NSRect, Action)>>,
+    tray: Tray,
 }
 
 fn panel(mtm: MainThreadMarker, color: &NSColor, clickable: bool) -> Retained<NSPanel> {
@@ -93,10 +133,55 @@ impl Overlay {
         let bubble = panel(mtm, &NSColor::colorWithSRGBRed_green_blue_alpha(0.13, 0.13, 0.15, 0.95), true);
         let red = NSColor::colorWithSRGBRed_green_blue_alpha(0.9, 0.15, 0.15, 0.9);
         let edges = (0..4).map(|_| panel(mtm, &red, false)).collect();
-        Ok(Self { mtm, app, bubble, edges, labels: RefCell::default(), hits: RefCell::default() })
+        let item = NSStatusBar::systemStatusBar().statusItemWithLength(VARIABLE_LENGTH);
+        let tray = Tray { item, target: MenuTarget::new(mtm), menu: RefCell::default(), warn: Cell::new(false) };
+        Ok(Self { mtm, app, bubble, edges, labels: RefCell::default(), hits: RefCell::default(), tray })
     }
 
-    /// 줄마다 `틀린 말 → 고친 말   적용`, 첫 줄 끝에 `✕`. 말풍선 크기를 돌려준다.
+    /// 메뉴 글이 바뀌었을 때만 메뉴를 다시 만든다. warn 이면 아이콘 글 뒤에 `!` 를 붙인다.
+    pub fn set_menu(&self, items: &[(String, Option<Command>)], warn: bool) {
+        let t = &self.tray;
+        if warn != t.warn.get() || t.menu.borrow().is_empty() {
+            t.warn.set(warn);
+            if let Some(button) = t.item.button(self.mtm) {
+                button.setTitle(&NSString::from_str(if warn { "맞춤 !" } else { ICON }));
+            }
+        }
+        if *t.menu.borrow() == items {
+            return;
+        }
+        let menu = NSMenu::new(self.mtm);
+        menu.setAutoenablesItems(false);
+        for (i, (text, cmd)) in items.iter().enumerate() {
+            let entry = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(self.mtm),
+                    &NSString::from_str(text),
+                    cmd.map(|_| sel!(clicked:)),
+                    &NSString::new(),
+                )
+            };
+            entry.setTag(i as isize);
+            entry.setEnabled(cmd.is_some());
+            if cmd.is_some() {
+                unsafe { entry.setTarget(Some(&t.target)) };
+            }
+            menu.addItem(&entry);
+            if i == 0 {
+                menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+            }
+        }
+        t.item.setMenu(Some(&menu));
+        *t.menu.borrow_mut() = items.to_vec();
+    }
+
+    /// 메뉴에서 누른 항목(메뉴가 닫힌 뒤 한 번만 돌려준다)
+    fn picked(&self) -> Option<Action> {
+        let i = PICKED.with(|p| p.take())?;
+        self.tray.menu.borrow().get(i as usize).and_then(|(_, c)| *c).map(Action::Menu)
+    }
+
+    /// 줄마다 `틀린 말 → 고친 말   적용`, 첫 줄 끝에 `오탐  ✕`. 말풍선 크기를 돌려준다.
     fn layout(&self, items: &[(String, String)]) -> (f64, f64) {
         let mtm = self.mtm;
         let (white, blue, gray) = (
@@ -110,12 +195,14 @@ impl Overlay {
             .map(|(text, apply)| (label(mtm, text, &white), apply.map(|i| (label(mtm, "적용", &blue), i))))
             .collect();
         let close = label(mtm, "✕", &gray);
+        let false_alarm = label(mtm, "오탐", &gray);
         let text_w = rows.iter().map(|(l, _)| l.fittingSize().width).fold(0.0, f64::max);
         let btn_w = rows.iter().filter_map(|(_, b)| b.as_ref().map(|(b, _)| b.fittingSize().width)).fold(0.0, f64::max);
         let row_h = rows.iter().map(|(l, _)| l.fittingSize().height).fold(close.fittingSize().height, f64::max);
         let (close_w, n) = (close.fittingSize().width, rows.len() as f64);
         let btn_x = PAD + text_w + COL_GAP;
-        let close_x = btn_x + if btn_w > 0.0 { btn_w + COL_GAP } else { 0.0 };
+        let fa_x = btn_x + if btn_w > 0.0 { btn_w + COL_GAP } else { 0.0 };
+        let close_x = fa_x + false_alarm.fittingSize().width + COL_GAP;
         let (bw, bh) = (close_x + close_w + PAD, 2.0 * PAD + n * row_h + (n - 1.0) * ROW_GAP);
         let mut labels = Vec::new();
         let mut hits = Vec::new();
@@ -135,6 +222,7 @@ impl Overlay {
                 put(b, btn_x, y, Some(Action::Apply(i)));
             }
         }
+        put(false_alarm, fa_x, bh - PAD - row_h, Some(Action::FalseAlarm));
         put(close, close_x, bh - PAD - row_h, Some(Action::Close));
         if let Some(view) = self.bubble.contentView() {
             self.labels.borrow().iter().for_each(|l| l.removeFromSuperview());
@@ -196,7 +284,10 @@ impl Overlay {
                 }
                 continue; // 말풍선 빈 곳: 아무것도 안 함
             }
-            self.app.sendEvent(&event);
+            self.app.sendEvent(&event); // 메뉴 막대 아이콘을 누르면 메뉴가 닫힐 때까지 여기서 돈다
+            if let Some(a) = self.picked() {
+                return Some(a);
+            }
         }
         None
     }

@@ -63,7 +63,7 @@ impl Source {
     }
 
     fn install(&self, dir: &Path, part: &Path) -> Res<()> {
-        let status = Command::new("curl").args(["-fL", "--progress-bar", "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30", "-o"]).arg(part).arg(&self.url).status()?;
+        let status = quiet(Command::new("curl")).args(["-fL", "--progress-bar", "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30", "-o"]).arg(part).arg(&self.url).status()?;
         if !status.success() {
             return Err(format!("내려받기 실패 (curl 종료 코드 {:?})", status.code()).into());
         }
@@ -79,7 +79,7 @@ impl Source {
         let _ = fs::remove_dir_all(&unpack);
         fs::create_dir_all(&unpack)?;
         let result = (|| -> Res<()> {
-            if !Command::new("tar").arg("-xzf").arg(part).arg("-C").arg(&unpack).status()?.success() {
+            if !quiet(Command::new("tar")).arg("-xzf").arg(part).arg("-C").arg(&unpack).status()?.success() {
                 return Err("묶음 풀기 실패".into());
             }
             let src = unpack.join(inner);
@@ -95,12 +95,25 @@ impl Source {
     }
 }
 
+/// Windows 창 없는 앱에서 콘솔 프로그램을 띄우면 새 콘솔 창이 뜨므로 막는다(CREATE_NO_WINDOW).
+#[cfg(windows)]
+fn quiet(mut cmd: Command) -> Command {
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn quiet(cmd: Command) -> Command {
+    cmd
+}
+
 /// 빠졌거나 망가진 모델만 받는다. 실패하면 임시 파일을 지우고 오류를 돌려준다(다음 실행 때 다시 받는다).
-pub fn ensure(sources: &[Source], dir: &Path) -> Res<()> {
+/// `progress(i, n, 이름)` 은 받기 시작할 때마다 부른다(1부터).
+pub fn ensure(sources: &[Source], dir: &Path, progress: &mut dyn FnMut(usize, usize, &str)) -> Res<()> {
     fs::create_dir_all(dir)?;
     let missing: Vec<&Source> = sources.iter().filter(|s| !s.is_ready(dir)).collect();
     for (i, s) in missing.iter().enumerate() {
-        eprintln!("모델 내려받는 중 ({}/{}): {}", i + 1, missing.len(), s.dest);
+        progress(i + 1, missing.len(), &s.dest);
         let part: PathBuf = dir.join(format!("{}.part", s.dest.replace(['/', '\\'], "_")));
         let result = s.install(dir, &part);
         let _ = fs::remove_file(&part);

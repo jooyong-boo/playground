@@ -259,7 +259,13 @@ def test_builtin_manifest_points_to_pinned_models():
 # ---- 배포 묶음 ----
 
 ZIPS = {
-    "spell-alarm-macos-arm64.zip": {"spell-alarm/spell-alarm", "spell-alarm/libkiwi.0.dylib", "spell-alarm/README.txt"},
+    "spell-alarm-macos-arm64.zip": {
+        "spell-alarm/spell-alarm.app/Contents/Info.plist",
+        "spell-alarm/spell-alarm.app/Contents/MacOS/spell-alarm",
+        "spell-alarm/spell-alarm.app/Contents/MacOS/libkiwi.0.dylib",
+        "spell-alarm/spell-alarm.app/Contents/_CodeSignature/CodeResources",
+        "spell-alarm/README.txt",
+    },
     "spell-alarm-windows-x64.zip": {
         "spell-alarm/spell-alarm.exe",
         "spell-alarm/kiwi.dll",

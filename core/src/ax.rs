@@ -47,7 +47,6 @@ const ON_SCREEN_ONLY: u32 = 1;
 const EXCLUDE_DESKTOP: u32 = 16;
 const NORMAL_WINDOW_LAYER: i64 = 0;
 const AX_VALUE_CGPOINT: u32 = 1;
-const ALERT_SOUND: &str = "/System/Library/Sounds/Funk.aiff";
 
 
 /// 만든 CF 객체를 다 쓰면 놓는다.
@@ -299,9 +298,3 @@ pub fn apply_fix(pid: i32, wrong: &str, fixed: &str) -> bool {
     true
 }
 
-/// 경고음 1회
-pub fn beep() {
-    if let Ok(mut child) = std::process::Command::new("afplay").arg(ALERT_SOUND).spawn() {
-        std::thread::spawn(move || child.wait());
-    }
-}

@@ -167,9 +167,3 @@ fn process_name(pid: i32) -> String {
     }
 }
 
-/// 경고음 1회
-pub fn beep() {
-    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-    use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
-    let _ = unsafe { MessageBeep(MB_ICONWARNING) };
-}

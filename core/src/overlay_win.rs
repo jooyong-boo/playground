@@ -1,6 +1,8 @@
 //! Windows 화면 표시: 포커스를 뺏지 않는(WS_EX_NOACTIVATE) 최상위 창.
 //! 말풍선은 [적용]·[✕] 을 누를 수 있고, 화면 테두리는 클릭이 통과한다(WS_EX_TRANSPARENT).
+//! 알림 영역 아이콘(Shell_NotifyIconW)과 그 메뉴도 여기서 만든다.
 use crate::hint::{self, Action, Rect};
+use crate::tray::Command;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -11,12 +13,14 @@ use windows::Win32::Graphics::Gdi::{
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
     RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
     WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    WS_EX_TRANSPARENT, WS_POPUP, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_GRAYED,
+    MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -31,6 +35,11 @@ const BUBBLE_BG: COLORREF = COLORREF(0x0026_2221); // BGR
 const EDGE_RED: COLORREF = COLORREF(0x0026_26E6);
 const BUTTON_BLUE: COLORREF = COLORREF(0x00FF_B873);
 const CLOSE_GRAY: COLORREF = COLORREF(0x00B8_B3B3);
+/// 알림 영역 아이콘을 누르면 오는 메시지
+const WM_TRAY: u32 = WM_APP + 1;
+const TRAY_ID: u32 = 1;
+/// 메뉴 항목 번호는 0 이 "고르지 않음" 이라 1 부터
+const FIRST_CMD: usize = 1;
 
 /// 말풍선에 그릴 글 조각: (자리, 글, 색, 누르면 할 일)
 type Piece = (RECT, Vec<u16>, COLORREF, Option<Action>);
@@ -39,6 +48,41 @@ thread_local! {
     static PIECES: RefCell<Vec<Piece>> = const { RefCell::new(Vec::new()) };
     static CLICKED: RefCell<Option<Action>> = const { RefCell::new(None) };
     static FONT: RefCell<HFONT> = RefCell::new(HFONT::default());
+    static MENU: RefCell<Vec<(String, Option<Command>)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// 아이콘을 누르면 메뉴를 띄우고, 고른 항목을 CLICKED 에 넣는다.
+extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let event = (lp.0 & 0xFFFF) as u32;
+    if msg != WM_TRAY || (event != WM_RBUTTONUP && event != WM_LBUTTONUP) {
+        return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+    }
+    let items = MENU.with(|m| m.borrow().clone());
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return LRESULT(0) };
+        for (i, (text, cmd)) in items.iter().enumerate() {
+            let flags = if cmd.is_some() { MF_STRING } else { MF_STRING | MF_GRAYED };
+            let label = wide(text);
+            let _ = AppendMenuW(menu, flags, FIRST_CMD + i, PCWSTR(label.as_ptr()));
+            if i == 0 {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
+        }
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let _ = SetForegroundWindow(hwnd); // 이렇게 해야 메뉴 바깥을 누르면 메뉴가 닫힌다
+        let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, None, hwnd, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        let cmd = picked.checked_sub(FIRST_CMD).and_then(|i| items.get(i)).and_then(|(_, c)| *c);
+        if let Some(c) = cmd {
+            CLICKED.with(|k| *k.borrow_mut() = Some(Action::Menu(c)));
+        }
+    }
+    LRESULT(0)
 }
 
 fn inside(r: &RECT, x: i32, y: i32) -> bool {
@@ -118,6 +162,16 @@ fn put(hwnd: HWND, r: Rect) {
 pub struct Overlay {
     bubble: HWND,
     edges: Vec<HWND>,
+    tray: HWND,
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        let data = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.tray, uID: TRAY_ID, ..Default::default() };
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+    }
 }
 
 impl Overlay {
@@ -132,7 +186,34 @@ impl Overlay {
         }
         let bubble = make_window(w!("SpellAlarmBubble"), BUBBLE_BG, bubble_proc, true)?;
         let edges = (0..4).map(|_| make_window(w!("SpellAlarmEdge"), EDGE_RED, plain_proc, false)).collect::<windows::core::Result<_>>()?;
-        Ok(Self { bubble, edges })
+        let tray = make_window(w!("SpellAlarmTray"), BUBBLE_BG, tray_proc, false)?;
+        let data = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: tray,
+            uID: TRAY_ID,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: unsafe { LoadIconW(None, IDI_APPLICATION)? },
+            ..Default::default()
+        };
+        unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok()? };
+        Ok(Self { bubble, edges, tray })
+    }
+
+    /// 메뉴 글을 바꾸고, 아이콘에 마우스를 올리면 보이는 글(첫 줄 상태)을 맞춘다. warn 이면 앞에 `!`.
+    pub fn set_menu(&self, items: &[(String, Option<Command>)], warn: bool) {
+        if MENU.with(|m| *m.borrow() == items) {
+            return;
+        }
+        MENU.with(|m| *m.borrow_mut() = items.to_vec());
+        let status = items.first().map_or("", |(t, _)| t.as_str());
+        let tip_text = format!("{}맞춤법 경고: {status}", if warn { "! " } else { "" });
+        let mut data = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.tray, uID: TRAY_ID, uFlags: NIF_TIP, ..Default::default() };
+        let tip: Vec<u16> = tip_text.encode_utf16().take(data.szTip.len() - 1).collect();
+        data.szTip[..tip.len()].copy_from_slice(&tip);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
     }
 
     fn measure(text: &str) -> (Vec<u16>, i32, i32) {
@@ -147,18 +228,20 @@ impl Overlay {
         }
     }
 
-    /// 줄마다 `틀린 말 → 고친 말   적용`, 첫 줄 끝에 `✕`. 말풍선 크기를 돌려준다.
+    /// 줄마다 `틀린 말 → 고친 말   적용`, 첫 줄 끝에 `오탐  ✕`. 말풍선 크기를 돌려준다.
     fn layout(items: &[(String, String)]) -> (f64, f64) {
         let rows: Vec<_> = hint::bubble_lines(items)
             .into_iter()
             .map(|(text, apply)| (Self::measure(&text), apply.map(|i| (Self::measure("적용"), i))))
             .collect();
         let close = Self::measure("✕");
+        let false_alarm = Self::measure("오탐");
         let text_w = rows.iter().map(|((_, w, _), _)| *w).max().unwrap_or(0);
         let btn_w = rows.iter().filter_map(|(_, b)| b.as_ref().map(|((_, w, _), _)| *w)).max().unwrap_or(0);
         let row_h = rows.iter().map(|((_, _, h), _)| *h).max().unwrap_or(0).max(close.2);
         let btn_x = PAD + text_w + COL_GAP;
-        let close_x = btn_x + if btn_w > 0 { btn_w + COL_GAP } else { 0 };
+        let fa_x = btn_x + if btn_w > 0 { btn_w + COL_GAP } else { 0 };
+        let close_x = fa_x + false_alarm.1 + COL_GAP;
         let n = rows.len() as i32;
         let (bw, bh) = (close_x + close.1 + PAD, 2 * PAD + n * row_h + (n - 1) * ROW_GAP);
         let at = |x: i32, y: i32, w: i32| RECT { left: x, top: y, right: x + w, bottom: y + row_h };
@@ -170,6 +253,7 @@ impl Overlay {
                 pieces.push((at(btn_x, y, bw_), b, BUTTON_BLUE, Some(Action::Apply(i))));
             }
         }
+        pieces.push((at(fa_x, PAD, false_alarm.1), false_alarm.0, CLOSE_GRAY, Some(Action::FalseAlarm)));
         pieces.push((at(close_x, PAD, close.1), close.0, CLOSE_GRAY, Some(Action::Close)));
         PIECES.with(|p| *p.borrow_mut() = pieces);
         (bw as f64, bh as f64)

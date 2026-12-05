@@ -59,6 +59,17 @@ pub fn word_diff(orig: &str, fixed: &str) -> Vec<(String, String)> {
     out
 }
 
+/// 바뀐 게 없는 항목(같은 글, 낱자끼리만 바뀜)을 뺀다.
+pub fn changed(items: Vec<(String, String)>) -> Vec<(String, String)> {
+    // 낱자로만 된 어절은 양쪽에서 빼고 비교한다(word_diff 가 이웃 어절과 한 항목으로 묶을 수 있음)
+    let strip = |s: &str| s.split(' ').filter(|w| !w.chars().all(crate::prefilter::is_jamo)).collect::<Vec<_>>().join(" ");
+    items
+        .into_iter()
+        .map(|(w, f)| (strip(&w), strip(&f)))
+        .filter(|(w, f)| !w.is_empty() && w != f)
+        .collect()
+}
+
 /// Kiwi 가 고친 형태소(UTF-16 위치·길이·형태)를 원래 어절에 끼워 (틀린 어절, 고친 어절).
 /// 같은 자리를 여러 형태소로 고친 경우(예: 되+어)는 형태를 이어 붙여 한 번만 끼운다.
 pub fn kiwi_fixes(text: &str, typos: &[(usize, usize, String)]) -> Vec<(String, String)> {
@@ -127,6 +138,10 @@ pub fn bubble_text(items: &[(String, String)]) -> String {
 pub enum Action {
     Close,
     Apply(usize),
+    /// 이 말풍선은 잘못 잡은 것(기록에 `오탐`)
+    FalseAlarm,
+    /// 메뉴 막대·알림 영역 아이콘 메뉴에서 고른 것
+    Menu(crate::tray::Command),
 }
 
 /// 말풍선 왼쪽 위 좌표. None 이면 화면 테두리로 알린다.
@@ -140,13 +155,27 @@ pub fn place(word: Option<Rect>, field: Option<Rect>, screen: Rect, bw: f64, bh:
 
 /// 띄운 말풍선. [X] 를 누르거나, 다른 칸·칸 없음으로 바뀌거나, 틀린 말이 그 칸 글에서 모두 없어지면 숨긴다.
 /// 틀린 말을 못 뽑았으면(Kiwi 만 잡고 고칠 말이 없음) 그 칸 글이 바뀔 때 숨긴다.
+/// 틀린 문장마다 (문장, 틀린 말 → 고친 말 목록)
+pub type Found = Vec<(String, Vec<(String, String)>)>;
+
 pub struct Shown {
     pub key: String,
     pub text: String,
     pub items: Vec<(String, String)>,
+    /// 항목마다 그 항목이 나온 문장(기록 파일의 반응을 적을 때 쓴다)
+    pub srcs: Vec<String>,
 }
 
 impl Shown {
+    pub fn new(key: &str, text: &str, found: Found) -> Self {
+        let (mut items, mut srcs) = (Vec::new(), Vec::new());
+        for (sentence, its) in found {
+            srcs.extend(std::iter::repeat_n(sentence, its.len()));
+            items.extend(its);
+        }
+        Self { key: key.into(), text: text.into(), items, srcs }
+    }
+
     pub fn expired(&self, field: Option<(&str, &str)>) -> bool {
         let Some((_, text)) = field.filter(|(k, _)| *k == self.key) else { return true };
         if self.items.is_empty() {
@@ -158,7 +187,23 @@ impl Shown {
     }
 
     /// 같은 칸에서 새로 잡은 틀린 말이 모두 이미 보이는 것이면(하나를 [적용] 한 뒤 남은 것 등) 다시 알리지 않는다.
-    pub fn covers(&self, key: &str, items: &[(String, String)]) -> bool {
-        key == self.key && items.iter().all(|i| self.items.contains(i))
+    pub fn covers(&self, key: &str, found: &Found) -> bool {
+        key == self.key && found.iter().flat_map(|(_, its)| its).all(|i| self.items.contains(i))
+    }
+
+    /// i 번째 항목을 빼고 그 항목의 문장을 돌려준다.
+    pub fn take(&mut self, i: usize) -> Option<((String, String), String)> {
+        (i < self.items.len()).then(|| (self.items.remove(i), self.srcs.remove(i)))
+    }
+
+    /// 보이는 항목들의 문장(중복 없이)
+    pub fn sentences(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for s in &self.srcs {
+            if !out.contains(s) {
+                out.push(s.clone());
+            }
+        }
+        out
     }
 }
