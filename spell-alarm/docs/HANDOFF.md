@@ -3,7 +3,7 @@
 ## 이어갈 작업 (2026-12-06, playground/spell-alarm 으로 옮긴 뒤)
 - 작업 위치: 이 폴더(`playground/spell-alarm`)만 쓴다. 원래 레포 `jooyong-boo/spelling-checker` 는 폐기(2026-12-06 사용자 결정). 커밋 9개는 subtree 로 이 폴더에 들어 있다.
 - 준비: git 에 없는 `vendor/`(Kiwi·onnxruntime 라이브러리)는 로컬에서 이 폴더로 복사해 둠. 새 컴퓨터면 Kiwi v0.25.0 릴리스(mac_arm64·win_x64)를 `vendor/kiwi/` 에 풀어야 빌드된다. Python 은 `uv sync`, 테스트는 이 폴더에서 `uv run pytest`, Rust 는 `core/` 에서 `cargo build`.
-- 하네스 작업 기준 파일은 `spell-alarm/.harness/tasks` 에 있어, 이 폴더를 열어야 진행 표시가 보인다.
+- 하네스 작업 기준 파일은 playground 루트 `.harness/tasks/spell-alarm-*.md` 로 옮김(하네스는 git 최상위만 읽음). 테스트는 `spell-alarm/` 에서 `uv run pytest --junitxml=<파일>` 로 돌리고, 결과는 루트에서 spec_trace 로 넘긴다(2026-12-06 옮긴 뒤 48개 통과·태그 연결 확인).
 
 ### 1. 사용자 확인 남은 수동 항목
 | 작업 | 항목 | 확인할 것 |
