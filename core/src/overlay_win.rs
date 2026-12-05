@@ -1,0 +1,227 @@
+//! Windows 화면 표시: 포커스를 뺏지 않는(WS_EX_NOACTIVATE) 최상위 창.
+//! 말풍선은 [적용]·[✕] 을 누를 수 있고, 화면 테두리는 클릭이 통과한다(WS_EX_TRANSPARENT).
+use crate::hint::{self, Action, Rect};
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CALCRECT, DT_LEFT,
+    DT_NOPREFIX, DrawTextW, EndPaint, FW_BOLD, GetDC, GetMonitorInfoW, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
+    RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
+    WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
+};
+use windows::core::{PCWSTR, w};
+
+const PAD: i32 = 10;
+const ROW_GAP: i32 = 6;
+const COL_GAP: i32 = 14;
+const EDGE: i32 = 6;
+const FONT_HEIGHT: i32 = -20;
+const ALPHA: u8 = 240;
+const TEXT_WHITE: COLORREF = COLORREF(0x00FF_FFFF);
+const BUBBLE_BG: COLORREF = COLORREF(0x0026_2221); // BGR
+const EDGE_RED: COLORREF = COLORREF(0x0026_26E6);
+const BUTTON_BLUE: COLORREF = COLORREF(0x00FF_B873);
+const CLOSE_GRAY: COLORREF = COLORREF(0x00B8_B3B3);
+
+/// 말풍선에 그릴 글 조각: (자리, 글, 색, 누르면 할 일)
+type Piece = (RECT, Vec<u16>, COLORREF, Option<Action>);
+
+thread_local! {
+    static PIECES: RefCell<Vec<Piece>> = const { RefCell::new(Vec::new()) };
+    static CLICKED: RefCell<Option<Action>> = const { RefCell::new(None) };
+    static FONT: RefCell<HFONT> = RefCell::new(HFONT::default());
+}
+
+fn inside(r: &RECT, x: i32, y: i32) -> bool {
+    x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 3 && y <= r.bottom + 3
+}
+
+extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize), // 눌러도 원래 앱 칸에 포커스를 남긴다
+        WM_LBUTTONDOWN => {
+            let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+            let hit = PIECES.with(|p| p.borrow().iter().find(|(r, _, _, a)| a.is_some() && inside(r, x, y)).and_then(|(_, _, _, a)| *a));
+            CLICKED.with(|c| *c.borrow_mut() = hit);
+            LRESULT(0)
+        }
+        WM_PAINT => unsafe {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            SetBkMode(hdc, TRANSPARENT);
+            FONT.with(|f| SelectObject(hdc, (*f.borrow()).into()));
+            PIECES.with(|p| {
+                for (r, text, color, _) in p.borrow_mut().iter_mut() {
+                    SetTextColor(hdc, *color);
+                    let mut rc = *r;
+                    DrawTextW(hdc, text, &mut rc, DT_LEFT | DT_NOPREFIX);
+                }
+            });
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        },
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+extern "system" fn plain_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+type WndProc = extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+fn make_window(class: PCWSTR, color: COLORREF, proc_: WndProc, clickable: bool) -> windows::core::Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc_),
+            hInstance: instance.into(),
+            lpszClassName: class,
+            hbrBackground: CreateSolidBrush(color),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let ex = if clickable { ex } else { ex | WS_EX_TRANSPARENT };
+        let hwnd = CreateWindowExW(ex, class, None, WS_POPUP, 0, 0, 10, 10, None, None, Some(instance.into()), None)?;
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), ALPHA, LWA_ALPHA)?;
+        Ok(hwnd)
+    }
+}
+
+fn monitor(x: i32, y: i32, primary: bool) -> Rect {
+    unsafe {
+        let flag = if primary { MONITOR_DEFAULTTOPRIMARY } else { MONITOR_DEFAULTTONEAREST };
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, flag), &mut mi);
+        let r = mi.rcWork;
+        Rect { x: r.left as f64, y: r.top as f64, w: (r.right - r.left) as f64, h: (r.bottom - r.top) as f64 }
+    }
+}
+
+fn put(hwnd: HWND, r: Rect) {
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), r.x as i32, r.y as i32, r.w as i32, r.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+}
+
+pub struct Overlay {
+    bubble: HWND,
+    edges: Vec<HWND>,
+}
+
+impl Overlay {
+    pub fn new() -> windows::core::Result<Self> {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); // UIA 좌표(실제 픽셀)와 맞춘다
+            let font = CreateFontW(
+                FONT_HEIGHT, 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, 0, w!("Malgun Gothic"),
+            );
+            FONT.with(|f| *f.borrow_mut() = font);
+        }
+        let bubble = make_window(w!("SpellAlarmBubble"), BUBBLE_BG, bubble_proc, true)?;
+        let edges = (0..4).map(|_| make_window(w!("SpellAlarmEdge"), EDGE_RED, plain_proc, false)).collect::<windows::core::Result<_>>()?;
+        Ok(Self { bubble, edges })
+    }
+
+    fn measure(text: &str) -> (Vec<u16>, i32, i32) {
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let hdc = GetDC(None);
+            FONT.with(|f| SelectObject(hdc, (*f.borrow()).into()));
+            let mut rc = RECT::default();
+            DrawTextW(hdc, &mut wide, &mut rc, DT_CALCRECT | DT_LEFT | DT_NOPREFIX);
+            ReleaseDC(None, hdc);
+            (wide, rc.right, rc.bottom)
+        }
+    }
+
+    /// 줄마다 `틀린 말 → 고친 말   적용`, 첫 줄 끝에 `✕`. 말풍선 크기를 돌려준다.
+    fn layout(items: &[(String, String)]) -> (f64, f64) {
+        let rows: Vec<_> = hint::bubble_lines(items)
+            .into_iter()
+            .map(|(text, apply)| (Self::measure(&text), apply.map(|i| (Self::measure("적용"), i))))
+            .collect();
+        let close = Self::measure("✕");
+        let text_w = rows.iter().map(|((_, w, _), _)| *w).max().unwrap_or(0);
+        let btn_w = rows.iter().filter_map(|(_, b)| b.as_ref().map(|((_, w, _), _)| *w)).max().unwrap_or(0);
+        let row_h = rows.iter().map(|((_, _, h), _)| *h).max().unwrap_or(0).max(close.2);
+        let btn_x = PAD + text_w + COL_GAP;
+        let close_x = btn_x + if btn_w > 0 { btn_w + COL_GAP } else { 0 };
+        let n = rows.len() as i32;
+        let (bw, bh) = (close_x + close.1 + PAD, 2 * PAD + n * row_h + (n - 1) * ROW_GAP);
+        let at = |x: i32, y: i32, w: i32| RECT { left: x, top: y, right: x + w, bottom: y + row_h };
+        let mut pieces: Vec<Piece> = Vec::new();
+        for (k, ((text, w, _), button)) in rows.into_iter().enumerate() {
+            let y = PAD + k as i32 * (row_h + ROW_GAP);
+            pieces.push((at(PAD, y, w), text, TEXT_WHITE, None));
+            if let Some(((b, bw_, _), i)) = button {
+                pieces.push((at(btn_x, y, bw_), b, BUTTON_BLUE, Some(Action::Apply(i))));
+            }
+        }
+        pieces.push((at(close_x, PAD, close.1), close.0, CLOSE_GRAY, Some(Action::Close)));
+        PIECES.with(|p| *p.borrow_mut() = pieces);
+        (bw as f64, bh as f64)
+    }
+
+    /// 틀린 어절(없으면 입력 칸) 아래에 말풍선을, 둘 다 없으면 화면 테두리를 띄운다.
+    pub fn show(&self, items: &[(String, String)], word: Option<Rect>, field: Option<Rect>) {
+        self.hide();
+        let (bw, bh) = Self::layout(items);
+        let anchor = word.or(field);
+        let screen = anchor.map_or_else(|| monitor(0, 0, true), |a| monitor(a.x as i32, a.y as i32, false));
+        match hint::place(word, field, screen, bw, bh) {
+            Some((x, y)) => put(self.bubble, Rect { x, y, w: bw, h: bh }),
+            None => {
+                let (s, e) = (screen, EDGE as f64);
+                let rects = [
+                    Rect { x: s.x, y: s.y, w: s.w, h: e },
+                    Rect { x: s.x, y: s.y + s.h - e, w: s.w, h: e },
+                    Rect { x: s.x, y: s.y, w: e, h: s.h },
+                    Rect { x: s.x + s.w - e, y: s.y, w: e, h: s.h },
+                ];
+                self.edges.iter().zip(rects).for_each(|(&h, r)| put(h, r));
+            }
+        }
+    }
+
+    pub fn hide(&self) {
+        unsafe {
+            let _ = ShowWindow(self.bubble, SW_HIDE);
+            self.edges.iter().for_each(|&h| {
+                let _ = ShowWindow(h, SW_HIDE);
+            });
+        }
+    }
+
+    /// 창 메시지를 처리하며 기다린다(감시 간격 동안). 말풍선의 [적용]·[✕] 을 누르면 바로 돌려준다.
+    pub fn pump(&self, wait: Duration) -> Option<Action> {
+        const STEP: Duration = Duration::from_millis(15);
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            if let Some(a) = CLICKED.with(|c| c.borrow_mut().take()) {
+                return Some(a);
+            }
+            std::thread::sleep(STEP);
+        }
+        None
+    }
+}

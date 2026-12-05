@@ -26,6 +26,9 @@ unsafe extern "C" {
     fn kiwi_res_word_num(res: Handle, index: c_int) -> c_int;
     fn kiwi_res_typo_cost(res: Handle, index: c_int, num: c_int) -> c_float;
     fn kiwi_res_close(res: Handle) -> c_int;
+    fn kiwi_res_form(res: Handle, index: c_int, num: c_int) -> *const c_char;
+    fn kiwi_res_position(res: Handle, index: c_int, num: c_int) -> c_int;
+    fn kiwi_res_length(res: Handle, index: c_int, num: c_int) -> c_int;
 }
 
 const BUILD_DEFAULT: c_int = 15;
@@ -67,6 +70,11 @@ impl Kiwi {
 
     /// 오타 교정 비용이 있는 형태소가 하나라도 있으면 오류.
     pub fn has_typo(&self, text: &str) -> Result<bool, String> {
+        Ok(!self.typos(text)?.is_empty())
+    }
+
+    /// 오타 교정 비용이 있는 형태소들의 (UTF-16 위치, 길이, 고친 형태)
+    pub fn typos(&self, text: &str) -> Result<Vec<(usize, usize, String)>, String> {
         let c = CString::new(text).map_err(|e| e.to_string())?;
         let option = AnalyzeOption {
             match_options: MATCH_OPTIONS,
@@ -81,8 +89,19 @@ impl Kiwi {
         if res.is_null() {
             return Err(last_error());
         }
-        let found = unsafe { kiwi_res_size(res) > 0 && (0..kiwi_res_word_num(res, 0)).any(|j| kiwi_res_typo_cost(res, 0, j) > 0.0) };
+        let mut out = Vec::new();
+        if unsafe { kiwi_res_size(res) } > 0 {
+            for j in 0..unsafe { kiwi_res_word_num(res, 0) } {
+                if unsafe { kiwi_res_typo_cost(res, 0, j) } <= 0.0 {
+                    continue;
+                }
+                let form = unsafe { kiwi_res_form(res, 0, j) };
+                let form = if form.is_null() { String::new() } else { unsafe { CStr::from_ptr(form) }.to_string_lossy().into_owned() };
+                let (pos, len) = unsafe { (kiwi_res_position(res, 0, j), kiwi_res_length(res, 0, j)) };
+                out.push((pos.max(0) as usize, len.max(0) as usize, form));
+            }
+        }
         unsafe { kiwi_res_close(res) };
-        Ok(found)
+        Ok(out)
     }
 }

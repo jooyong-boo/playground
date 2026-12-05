@@ -36,7 +36,7 @@
 - 사용자 결정(2026-12-04): 알려진 한계로 완화(T-08→T-09). 추후 fp32 모델·Windows ARM 전용 빌드 검토. 결과는 spikes/UIA_RESULT.md.
 
 ## 2단계-2 감시·알림·모델 내려받기 (2026-12-04, .harness/tasks/spell-alarm-watch.md)
-- `spell-core`(배포 이름 `spell-alarm`)를 인자 없이 실행하면 모델 확인·내려받기 → (macOS) 손쉬운 사용 권한 안내 → 200ms 마다 입력 칸을 읽어 800ms 동안 그대로면 새 문장만 판정 → 오류면 경고음+창 흔들기.
+- `spell-core`(배포 이름 `spell-alarm`)를 인자 없이 실행하면 모델 확인·내려받기 → (macOS) 손쉬운 사용 권한 안내 → 200ms 마다 입력 칸을 읽어 800ms 동안 그대로면 새 문장만 판정 → 오류면 경고음 + 말풍선(2단계-3에서 창 흔들기 대체).
 - 모델: `core/models.tsv` — et5 세 파일은 HF `hueyjeong/et5-typos-corrector-onnx-q8` 리비전 7f6bbb3 고정, Kiwi 는 GitHub 릴리스 `kiwi_model_v0.25.0_base.tgz`(kiwipiepy_model 0.25.1 과 100문장 Kiwi 판정 같음). 저장 위치: macOS `~/Library/Application Support/spell-alarm/models`, Windows `%LOCALAPPDATA%\spell-alarm\models`. 받기는 OS 의 curl·tar 를 쓴다.
 - 배포 묶음: `sh scripts/package.sh` → `dist/` (모델 없음, 서명·공증 안 함 — macOS 는 임시 서명만)
   - `spell-alarm-macos-arm64.zip` 15.7 MB (spell-alarm, libkiwi.0.dylib, README.txt)
@@ -49,10 +49,19 @@
 1. T-06: 사용자가 맥에서 `core/target/release/spell-core probe` 로 Slack·Chrome 읽기 확인
 2. T-07·T-08: Windows 실행 파일 빌드 방법 결정(맥에서 cargo-xwin 교차 빌드 / VM 안에서 Rust 빌드 / GitHub Actions) 후 VM 시험, `spikes/UIA_RESULT.md` 기록
 3. 2단계-2 수동 확인(.harness/tasks/spell-alarm-watch.md): T-06 권한 안내, T-07 macOS 실사용(`dist/spell-alarm-macos-arm64.zip`), T-08 Windows VM 실사용(`dist/spell-alarm-windows-x64.zip`). 자동 테스트는 `watch --stdin` 가짜 입력 칸으로 규칙만 확인한다 — 실제 입력 칸 읽기·비밀번호 칸 건너뛰기·알림 호출은 이 수동 확인이 맡는다.
-4. 진행 중(루프): .harness/tasks/spell-alarm-overlay.md — 창 흔들기 대신 틀린 어절 아래 말풍선(`틀린 말 → 고친 말`), 좌표 없으면 입력 칸 아래, 그것도 없으면 화면 테두리. 경고음 유지. spell-alarm 을 실행한 앱(터미널)은 판정 안 함. 사용자 요청 원문: "디스플레이 테두리에 알려주거나 아니면 화면에 직접 어느부분이 틀린건지, 어떻게 고쳐야하는지 알려줘", Windows 도 같은 기능.
-   - 확인된 사실: Slack 이 전체 화면이면 AXPosition 이 settable=False 라 창 흔들기가 조용히 실패한다(사용자가 "슬랙에서 쳤는데 터미널이 흔들림" 보고 → 터미널 안내 문장을 판정한 것으로 추정).
-   - 권한 안내는 시스템 권한 창(AXIsProcessTrustedWithOptions prompt) 하나만 띄운다. 사용자: "안내 팝업하고 설정창하고 동시에 떠서 헷갈리는데 둘중에 하나만 해라".
-5. 그 다음: 서드파티 고지문 동봉, 서명·공증, 로그인 시 자동 실행, (선택) .app 묶음으로 권한 목록에 spell-alarm 이름 표시
+4. 2단계-3 말풍선(.harness/tasks/spell-alarm-overlay.md): 창 흔들기를 없애고, 오류면 경고음 + 틀린 어절 아래 말풍선(`틀린 말 → 고친 말`, 최대 3개, 5초 또는 글이 바뀌면 사라짐). 어절 좌표가 없으면 입력 칸 아래, 그것도 없으면 화면 테두리 빨간 표시. 고칠 말은 et5 교정과 어절 비교, et5 가 그대로면 Kiwi 가 고친 형태를 원래 어절에 끼움. spell-alarm 을 실행한 앱(macOS 조상 .app, Windows 콘솔)은 판정 안 함.
+   - macOS: objc2 투명 창(클릭 통과·포커스 안 뺏음·전체 화면 위), 어절 좌표는 AXBoundsForRange. Windows: 최상위 투명 창(WS_EX_TRANSPARENT|NOACTIVATE), 어절 좌표는 UIA TextPattern.FindText→GetBoundingRectangles. Windows 는 교차 컴파일만 확인.
+   - 이 맥 텍스트 편집기에서 확인함(2026-12-05): "됬다고" 바로 아래에 `됬다고 → 됐다고 / 구지 → 굳이` 가 뜨고 5초 뒤 사라짐. Slack·Chrome·Windows 는 미확인(T-05·T-06 수동).
+   - 알려진 한계: macOS 는 조상 프로세스 pid 전체를 빼므로 tmux·데몬형 터미널(조상이 launchd 로 끊김)은 못 뺀다. Windows 는 실행한 앱 대신 콘솔·Windows Terminal·cmd·powershell 전체를 판정에서 뺀다. 말풍선 위치는 틀린 어절을 글에서 마지막으로 나온 곳으로 찾고, 문장부호가 낀 구간처럼 못 찾으면 입력 칸 아래에 띄운다.
+   - 개발용: `SPELL_ALARM_MODELS=<폴더>` 로 이미 받은 모델 폴더(et5/, kiwi/)를 쓴다.
+   - 사용자 요청 원문: "디스플레이 테두리에 알려주거나 아니면 화면에 직접 어느부분이 틀린건지, 어떻게 고쳐야하는지 알려줘". 권한 안내 원문: "안내 팝업하고 설정창하고 동시에 떠서 헷갈리는데 둘중에 하나만 해라" → 시스템 권한 창 하나만.
+   - 확인된 사실: Slack 전체 화면이면 AXPosition settable=False 라 창 흔들기가 실패했다(흔들기를 없앤 이유 중 하나).
+5. 말풍선 닫기·적용(.harness/tasks/spell-alarm-bubble-actions.md, 2026-12-05): 말풍선은 시간으로 사라지지 않고 [✕]·다른 칸/앱·틀린 말이 글에서 모두 없어질 때 숨긴다(overlay T-03 의 5초 숨김 대체). 줄마다 [적용]: 커서 앞쪽 가장 가까운 틀린 말을 고친 말로 바꾼다.
+   - macOS: NonactivatingPanel 이라 눌러도 원래 앱이 맨 앞에 남는다. 틀린 어절을 AXSelectedTextRange 로 선택 → AXSelectedText 로 바꾸고, 글이 그대로면 선택한 자리에 키 입력(CGEvent 유니코드)으로 친다. 텍스트 편집기에서 [적용] 확인함(2026-12-05: `구지 → 굳이` 바뀜, 맨 앞 앱 유지). Slack·Chrome·[✕] 는 미확인(T-03·T-04).
+   - Windows: 말풍선만 클릭 가능(WS_EX_TRANSPARENT 뺌, WM_MOUSEACTIVATE→MA_NOACTIVATE). UIA TextPattern 으로 커서 앞 FindText(뒤로) → Select → SendInput 유니코드. 교차 컴파일만 확인(T-05).
+   - 알려진 한계: 틀린 말은 문장부호를 뺀 어절이라 문장부호가 낀 구간(예: "됬다, 구지")은 글에서 못 찾아 [적용] 이 아무것도 안 한다(터미널에 안내). AXSelectedText 를 받아들인 척하고 80ms 뒤에 반영하는 앱이면 두 번 바뀔 수 있다. 선택이 실제로 잡혔는지는 확인하지 않는다(앱이 성공만 돌려주면 커서 자리에 끼워 넣을 수 있음). [적용] 이 실패해도 그 줄은 말풍선에서 빠진다. 칸 키가 앱+역할이라 같은 앱의 다른 칸(Slack 본문↔스레드)으로 옮겨도 같은 틀린 말이 있으면 말풍선이 남는다. macOS 키 입력 경로(Slack·Chrome 에서 쓰일 수 있음)는 미검증.
+   - 카카오톡(T-06)은 아직 조사 전: 입력 칸이 접근성으로 AXValue 를 내주는지부터 본다(글 없이 역할·속성 이름만).
+6. 그 다음: 서드파티 고지문 동봉, 서명·공증, 로그인 시 자동 실행, (선택) .app 묶음으로 권한 목록에 spell-alarm 이름 표시
 
 ## 미검증
 - Windows UI Automation 으로 Slack·Chrome 글 읽기 (코드는 Windows 타깃 컴파일 검사만 통과)

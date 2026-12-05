@@ -35,6 +35,10 @@ unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFRef;
     fn AXValueCreate(kind: u32, value: *const c_void) -> CFRef;
     fn AXValueGetValue(value: CFRef, kind: u32, out: *mut c_void) -> u8;
+    fn CGEventCreateKeyboardEvent(source: CFRef, keycode: u16, down: bool) -> CFRef;
+    fn CGEventKeyboardSetUnicodeString(event: CFRef, len: usize, chars: *const u16);
+    fn CGEventPost(tap: u32, event: CFRef);
+    fn AXUIElementCopyParameterizedAttributeValue(el: CFRef, attr: CFRef, param: CFRef, out: *mut CFRef) -> i32;
 }
 
 const UTF8: u32 = 0x0800_0100;
@@ -173,28 +177,131 @@ pub fn snapshot() -> Option<(i32, String, String)> {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct Point {
     x: f64,
     y: f64,
 }
 
-/// 경고음 1회 + 그 앱의 앞 창을 좌우로 흔든 뒤 제자리로 돌린다.
-pub fn alert(pid: i32) {
+#[repr(C)]
+#[derive(Default)]
+struct Size {
+    w: f64,
+    h: f64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct CgRect {
+    origin: Point,
+    size: Size,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct CfRange {
+    location: isize,
+    length: isize,
+}
+
+const AX_VALUE_CGSIZE: u32 = 2;
+const AX_VALUE_CGRECT: u32 = 3;
+const AX_VALUE_CFRANGE: u32 = 4;
+
+fn ax_value<T: Default>(v: &Owned, kind: u32) -> Option<T> {
+    let mut out = T::default();
+    (!v.0.is_null() && unsafe { AXValueGetValue(v.0, kind, (&raw mut out).cast()) } != 0).then_some(out)
+}
+
+fn nonzero(x: f64, y: f64, w: f64, h: f64) -> Option<crate::hint::Rect> {
+    (w > 0.0 && h > 0.0).then_some(crate::hint::Rect { x, y, w, h })
+}
+
+/// 맨 앞 앱 입력 칸에서 needle(틀린 어절)의 화면 영역과 입력 칸 영역. 못 얻으면 None.
+/// 위치를 셀 때만 글을 쓰고 어디에도 남기지 않는다.
+pub fn locate(pid: i32, needle: &str) -> (Option<crate::hint::Rect>, Option<crate::hint::Rect>) {
+    let Ok((_, value)) = read_focused(pid) else { return (None, None) };
+    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    let el = attr(app.0, "AXFocusedUIElement");
+    if el.0.is_null() {
+        return (None, None);
+    }
+    let field = ax_value::<Point>(&attr(el.0, "AXPosition"), AX_VALUE_CGPOINT)
+        .zip(ax_value::<Size>(&attr(el.0, "AXSize"), AX_VALUE_CGSIZE))
+        .and_then(|(p, s)| nonzero(p.x, p.y, s.w, s.h));
+    let word = value.rfind(needle).and_then(|i| {
+        let range = CfRange { location: value[..i].encode_utf16().count() as isize, length: needle.encode_utf16().count() as isize };
+        let range = Owned(unsafe { AXValueCreate(AX_VALUE_CFRANGE, (&raw const range).cast()) });
+        let mut out: CFRef = std::ptr::null();
+        let key = cfstr("AXBoundsForRange");
+        if unsafe { AXUIElementCopyParameterizedAttributeValue(el.0, key.0, range.0, &mut out) } != 0 {
+            return None;
+        }
+        let r = ax_value::<CgRect>(&Owned(out), AX_VALUE_CGRECT)?;
+        nonzero(r.origin.x, r.origin.y, r.size.w, r.size.h)
+    });
+    (word, field)
+}
+
+const HID_EVENT_TAP: u32 = 0;
+/// 한 번의 키 이벤트에 실을 수 있는 글자 수(UTF-16)
+const TYPE_CHUNK: usize = 20;
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
+
+fn set_attr(el: CFRef, name: &str, value: CFRef) -> bool {
+    unsafe { AXUIElementSetAttributeValue(el, cfstr(name).0, value) == 0 }
+}
+
+/// 선택한 자리에 글자를 키 입력으로 친다(접근성으로 글을 못 바꾸는 앱용). 맨 앞 앱으로 간다.
+fn type_text(text: &str) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    for chunk in units.chunks(TYPE_CHUNK) {
+        for down in [true, false] {
+            let ev = Owned(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), 0, down) });
+            if ev.0.is_null() {
+                return;
+            }
+            unsafe {
+                CGEventKeyboardSetUnicodeString(ev.0, chunk.len(), chunk.as_ptr());
+                CGEventPost(HID_EVENT_TAP, ev.0);
+            }
+        }
+    }
+}
+
+/// [적용]: 맨 앞 앱 입력 칸에서 커서 앞쪽 가장 가까운 wrong 을 fixed 로 바꾼다.
+/// 틀린 어절을 선택한 뒤 AXSelectedText 로 바꾸고, 앱이 받아들이지 않으면 선택한 자리에 키 입력으로 친다.
+/// 글은 바꿀 때만 쓰고 어디에도 남기지 않는다.
+pub fn apply_fix(pid: i32, wrong: &str, fixed: &str) -> bool {
+    let Ok((_, value)) = read_focused(pid) else { return false };
+    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    let el = attr(app.0, "AXFocusedUIElement");
+    if el.0.is_null() {
+        return false;
+    }
+    let cursor = ax_value::<CfRange>(&attr(el.0, "AXSelectedTextRange"), AX_VALUE_CFRANGE)
+        .map_or(usize::MAX, |r| (r.location + r.length) as usize);
+    let Some((start, len, _)) = crate::hint::apply_fix(&value, cursor, wrong, fixed) else { return false };
+    let range = CfRange { location: start as isize, length: len as isize };
+    let range = Owned(unsafe { AXValueCreate(AX_VALUE_CFRANGE, (&raw const range).cast()) });
+    if !set_attr(el.0, "AXSelectedTextRange", range.0) {
+        return false; // 선택을 못 하면 엉뚱한 자리에 칠 수 있어 그만둔다
+    }
+    if set_attr(el.0, "AXSelectedText", cfstr(fixed).0) {
+        std::thread::sleep(SETTLE);
+        match read_focused(pid) {
+            Ok((_, now)) if now != value => return true,
+            Ok(_) => {}               // 받아들인 척만 함 → 키 입력으로
+            Err(_) => return false, // 다시 못 읽으면(포커스가 비밀번호 칸으로 옮겨 감 등) 치지 않는다
+        }
+    }
+    type_text(fixed);
+    true
+}
+
+/// 경고음 1회
+pub fn beep() {
     if let Ok(mut child) = std::process::Command::new("afplay").arg(ALERT_SOUND).spawn() {
         std::thread::spawn(move || child.wait());
-    }
-    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
-    let win = attr(app.0, "AXFocusedWindow");
-    let pos = if win.0.is_null() { Owned(std::ptr::null()) } else { attr(win.0, "AXPosition") };
-    let mut origin = Point { x: 0.0, y: 0.0 };
-    if pos.0.is_null() || unsafe { AXValueGetValue(pos.0, AX_VALUE_CGPOINT, (&raw mut origin).cast()) } == 0 {
-        return;
-    }
-    let key = cfstr("AXPosition");
-    for dx in crate::SHAKE_DX {
-        let p = Point { x: origin.x + f64::from(dx), y: origin.y };
-        let value = Owned(unsafe { AXValueCreate(AX_VALUE_CGPOINT, (&raw const p).cast()) });
-        unsafe { AXUIElementSetAttributeValue(win.0, key.0, value.0) };
-        std::thread::sleep(crate::SHAKE_STEP);
     }
 }
