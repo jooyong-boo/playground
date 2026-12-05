@@ -4,7 +4,13 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// 지금 내려받는 curl. 앱을 끌 때 cancel() 로 함께 끝낸다.
+static CURL: Mutex<Option<Child>> = Mutex::new(None);
+const CURL_POLL: Duration = Duration::from_millis(100);
 
 pub const BUILTIN: &str = include_str!("../models.tsv");
 
@@ -63,7 +69,19 @@ impl Source {
     }
 
     fn install(&self, dir: &Path, part: &Path) -> Res<()> {
-        let status = quiet(Command::new("curl")).args(["-fL", "--progress-bar", "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30", "-o"]).arg(part).arg(&self.url).status()?;
+        let child = quiet(Command::new("curl")).args(["-fL", "--progress-bar", "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30", "-o"]).arg(part).arg(&self.url).spawn()?;
+        *CURL.lock().map_err(|_| "내려받기 잠금 오류")? = Some(child);
+        let status = loop {
+            let done = match CURL.lock().map_err(|_| "내려받기 잠금 오류")?.as_mut() {
+                None => return Err("내려받기를 멈췄습니다".into()), // cancel() 이 가져감
+                Some(c) => c.try_wait()?,
+            };
+            if let Some(status) = done {
+                *CURL.lock().map_err(|_| "내려받기 잠금 오류")? = None;
+                break status;
+            }
+            std::thread::sleep(CURL_POLL);
+        };
         if !status.success() {
             return Err(format!("내려받기 실패 (curl 종료 코드 {:?})", status.code()).into());
         }
@@ -107,10 +125,32 @@ fn quiet(cmd: Command) -> Command {
     cmd
 }
 
+/// 내려받던 curl 을 끝낸다(앱 종료 때). 남은 .part 는 다음 ensure 가 지운다.
+pub fn cancel() {
+    if let Some(mut child) = CURL.lock().ok().and_then(|mut c| c.take()) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// 지난 실행에서 끊겨 남은 .part 파일·.unpack 폴더를 지운다.
+fn remove_leftovers(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("part") => fs::remove_file(&path)?,
+            Some("unpack") => fs::remove_dir_all(&path)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// 빠졌거나 망가진 모델만 받는다. 실패하면 임시 파일을 지우고 오류를 돌려준다(다음 실행 때 다시 받는다).
 /// `progress(i, n, 이름)` 은 받기 시작할 때마다 부른다(1부터).
 pub fn ensure(sources: &[Source], dir: &Path, progress: &mut dyn FnMut(usize, usize, &str)) -> Res<()> {
     fs::create_dir_all(dir)?;
+    remove_leftovers(dir)?;
     let missing: Vec<&Source> = sources.iter().filter(|s| !s.is_ready(dir)).collect();
     for (i, s) in missing.iter().enumerate() {
         progress(i + 1, missing.len(), &s.dest);

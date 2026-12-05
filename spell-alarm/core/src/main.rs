@@ -9,7 +9,7 @@
 //!   watch --stdin --et5 <폴더> --kiwi <폴더>   가짜 입력 칸으로 감시 규칙 확인 (tests/test_watch.py)
 //!   fetch --manifest <파일> --dir <폴더>       모델 내려받기 확인
 //!   (인자 없음)                       앱: 모델 내려받기 → (macOS) 권한 안내 → 감시·알림
-//! 판정한 글은 어디에도 저장하지 않는다(표준출력에는 판정·시간만).
+//! 판정한 글은 알림이 난 문장만 이 컴퓨터의 history.tsv 에 남긴다(밖으로 보내지 않는다). 표준출력에는 판정·시간만.
 #[cfg(target_os = "macos")]
 mod ax;
 #[cfg(any(target_os = "macos", windows))]
@@ -222,17 +222,18 @@ fn watch_stdin(args: &[String]) -> Res<()> {
                 found.push((s.clone(), items));
             }
         }
-        count(history_path.as_deref().and_then(Path::parent), judged.len(), found.len());
+        let mut saved = count(history_path.as_deref().and_then(Path::parent), judged.len(), found.len());
         if let Some((k, t)) = field
             && !found.is_empty()
             && !shown.as_ref().is_some_and(|h| h.covers(k, &found))
         {
             writeln!(out, "알림\t{now}")?;
             if let Some(path) = &history_path {
-                record(path, k, &found);
+                saved &= record(path, k, &found);
             }
             shown = Some(hint::Shown::new(k, t, found));
         }
+        warn_unsaved(saved);
     }
     Ok(())
 }
@@ -248,20 +249,25 @@ fn study_cmd(args: &[String]) -> Res<()> {
 }
 
 /// 판정한 문장 수·틀린 문장 수를 오늘 날짜에 더한다(숫자만).
-fn count(dir: Option<&Path>, judged: usize, wrong: usize) {
-    if let Some(dir) = dir
-        && judged > 0
-        && study::add(dir, judged as u64, wrong as u64).is_err()
-    {
-        eprintln!("판정 수 파일에 쓰지 못했습니다.");
+/// 쓰기에 실패하면 false.
+fn count(dir: Option<&Path>, judged: usize, wrong: usize) -> bool {
+    match dir {
+        Some(dir) if judged > 0 => study::add(dir, judged as u64, wrong as u64).is_ok(),
+        _ => true,
     }
 }
 
 /// 알림이 난 문장들을 기록 파일에 남긴다. 실패해도 감시는 계속한다(오류에 글이 섞일 수 있어 내용은 쓰지 않는다).
-fn record(path: &Path, app: &str, found: &hint::Found) {
+/// 쓰기에 실패하면 false.
+fn record(path: &Path, app: &str, found: &hint::Found) -> bool {
     let when = history::now();
-    if found.iter().any(|(s, items)| history::append(path, &when, app, s, items).is_err()) {
-        eprintln!("판정 기록 파일에 쓰지 못했습니다.");
+    found.iter().all(|(s, items)| history::append(path, &when, app, s, items).is_ok())
+}
+
+/// 터미널 실행에서 기록 쓰기 실패를 알린다(앱은 메뉴 첫 줄로).
+fn warn_unsaved(saved: bool) {
+    if !saved {
+        eprintln!("{}", tray::status_text(&tray::Status::Error(tray::SAVE_FAILED.into())));
     }
 }
 
@@ -375,6 +381,7 @@ fn menu_cmd(args: &[String]) -> Res<()> {
         Some("loading") => tray::Status::Loading,
         Some("permission") => tray::Status::NeedPermission,
         Some("apply-failed") => tray::Status::ApplyFailed,
+        Some("save-failed") => tray::Status::Error(tray::SAVE_FAILED.into()),
         Some(s) if s.starts_with("error:") => tray::Status::Error(s[6..].into()),
         Some(s) if s.starts_with("downloading:") => {
             let mut p = s[12..].splitn(3, '/');
@@ -383,8 +390,19 @@ fn menu_cmd(args: &[String]) -> Res<()> {
         }
         Some(s) => return Err(format!("알 수 없는 상태: {s}").into()),
     };
+    // 시작 전 상태이거나 --start-failed 면 아직 시작하지 않은 것
+    let before = matches!(status, tray::Status::Loading | tray::Status::Downloading { .. } | tray::Status::NeedPermission);
+    let started = !before && !args.iter().any(|a| a == "--start-failed");
+    let mut state = tray::State { on, status, started };
+    for event in arg(args, "--events").unwrap_or_default().split(',').filter(|e| !e.is_empty()) {
+        state = match event {
+            "toggle" => state.toggle(),
+            "ready" => state.ready(),
+            _ => return Err(format!("알 수 없는 사건: {event}").into()),
+        };
+    }
     let score = study::score(Path::new(&args[2]), &args[3]);
-    tray::menu_items(on, score, &status).iter().for_each(|(t, _)| println!("{t}"));
+    tray::menu_items(state.on, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
     Ok(())
 }
 

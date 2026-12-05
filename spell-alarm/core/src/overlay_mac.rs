@@ -276,7 +276,10 @@ impl Overlay {
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             let until = NSDate::dateWithTimeIntervalSinceNow(left.as_secs_f64());
             let mode = unsafe { NSDefaultRunLoopMode };
-            let event = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), mode, true)?;
+            // 메뉴 동작이 이벤트 없이 늦게 와도 기다림이 끝날 때 돌려준다
+            let Some(event) = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), mode, true) else {
+                return self.picked();
+            };
             if event.r#type() == NSEventType::LeftMouseDown && event.windowNumber() == self.bubble.windowNumber() {
                 let p = event.locationInWindow();
                 if let Some(&(_, a)) = self.hits.borrow().iter().find(|(r, _)| contains(*r, p)) {
@@ -289,6 +292,6 @@ impl Overlay {
                 return Some(a);
             }
         }
-        None
+        self.picked()
     }
 }

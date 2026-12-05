@@ -1,7 +1,7 @@
 //! 터미널 없이 도는 앱: 메뉴 막대(macOS)·알림 영역(Windows) 아이콘을 먼저 띄우고,
 //! 모델 내려받기 → (macOS) 권한 대기 → 감시·알림. 안내 글은 모두 메뉴 첫 줄(tray::Status)로 보인다.
 use crate::hint::{self, Action};
-use crate::tray::{self, Command, Status};
+use crate::tray::{self, Command, State, Status};
 use crate::{Checker, POLL, Res, app_name, count, fetch, history, models_dir, record, study};
 #[cfg(target_os = "macos")]
 use crate::{ax, own_pids, overlay_mac::Overlay, permission};
@@ -18,21 +18,21 @@ const WAIT: Duration = Duration::from_millis(300);
 struct Shell {
     ui: Overlay,
     data: PathBuf,
-    on: bool,
-    status: Status,
+    state: State,
 }
 
 impl Shell {
     fn set(&mut self, status: Status) {
-        self.status = status;
+        self.state = State { status, ..self.state.clone() };
         self.refresh();
     }
 
     fn refresh(&self) {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let score = study::score(&self.data, &today);
-        let warn = matches!(self.status, Status::NeedPermission | Status::ApplyFailed | Status::Error(_));
-        self.ui.set_menu(&tray::menu_items(self.on, score, &self.status), warn);
+        let s = &self.state;
+        let warn = matches!(s.status, Status::NeedPermission | Status::ApplyFailed | Status::Error(_));
+        self.ui.set_menu(&tray::menu_items(s.on, score, &s.status), warn);
     }
 
     fn open(&mut self, path: &Path) {
@@ -49,10 +49,7 @@ impl Shell {
     fn pump(&mut self, wait: Duration) -> Option<Action> {
         match self.ui.pump(wait)? {
             Action::Menu(Command::Toggle) => {
-                self.on = !self.on;
-                if matches!(self.status, Status::Watching | Status::Paused | Status::ApplyFailed) {
-                    self.status = if self.on { Status::Watching } else { Status::Paused };
-                }
+                self.state = self.state.toggle();
                 self.refresh();
                 None
             }
@@ -113,21 +110,30 @@ fn download(shell: &mut Shell, dir: &Path) -> Res<bool> {
 pub fn run() -> Res<()> {
     let ui = Overlay::new()?;
     let data = history::data_dir().ok_or("홈 폴더를 알 수 없음")?;
-    let mut shell = Shell { ui, data, on: true, status: Status::Loading };
+    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false } };
     shell.refresh();
-    match start(&mut shell) {
-        Ok(Some(checker)) => watch(&mut shell, checker),
+    let result = match start(&mut shell) {
+        Ok(Some(engine)) => watch(&mut shell, engine),
         Ok(None) => Ok(()),
         Err(e) => {
             shell.set(Status::Error(e.to_string()));
             shell.idle_until_quit();
             Ok(())
         }
-    }
+    };
+    fetch::cancel(); // 내려받는 중에 [종료] 했으면 curl 도 끝낸다
+    result
+}
+
+/// 감시에 쓰는 것: 판정기와 (Windows) UI Automation
+struct Engine {
+    checker: Checker,
+    #[cfg(windows)]
+    uia: uia::Uia,
 }
 
 /// 내려받기 → 권한 → 모델 불러오기. [종료] 를 누르면 None.
-fn start(shell: &mut Shell) -> Res<Option<Checker>> {
+fn start(shell: &mut Shell) -> Res<Option<Engine>> {
     let dir = models_dir()?;
     if !download(shell, &dir)? {
         return Ok(None);
@@ -147,15 +153,22 @@ fn start(shell: &mut Shell) -> Res<Option<Checker>> {
     shell.set(Status::Loading);
     shell.pump(Duration::from_millis(50)); // 메뉴 막대 글을 그리게 한 번 돌린다
     let checker = Checker::load(&dir.join("et5").to_string_lossy(), &dir.join("kiwi").to_string_lossy())?;
-    shell.set(Status::Watching);
-    Ok(Some(checker))
+    let engine = Engine {
+        checker,
+        #[cfg(windows)]
+        uia: uia::Uia::new()?,
+    };
+    shell.state = shell.state.ready(); // 시작 중에 누른 켜기/끄기를 반영
+    shell.refresh();
+    Ok(Some(engine))
 }
 
-fn watch(shell: &mut Shell, mut checker: Checker) -> Res<()> {
+fn watch(shell: &mut Shell, engine: Engine) -> Res<()> {
     #[cfg(target_os = "macos")]
     let own = own_pids();
     #[cfg(windows)]
-    let uia = uia::Uia::new()?;
+    let uia = engine.uia;
+    let mut checker = engine.checker;
     let mut watcher = crate::watch::Watcher::default();
     let mut shown: Option<hint::Shown> = None;
     let history_path = shell.data.join("history.tsv");
@@ -163,11 +176,11 @@ fn watch(shell: &mut Shell, mut checker: Checker) -> Res<()> {
     loop {
         let now = start.elapsed().as_millis() as u64;
         #[cfg(target_os = "macos")]
-        let snap = shell.on.then(ax::snapshot).flatten().filter(|(pid, _, _)| !own.contains(&(*pid as u32)));
+        let snap = shell.state.on.then(ax::snapshot).flatten().filter(|(pid, _, _)| !own.contains(&(*pid as u32)));
         #[cfg(target_os = "macos")]
         let (pid, field) = (snap.as_ref().map(|s| s.0), snap.as_ref().map(|(_, k, t)| (k.as_str(), t.as_str())));
         #[cfg(windows)]
-        let snap = shell.on.then(|| uia.snapshot()).flatten();
+        let snap = shell.state.on.then(|| uia.snapshot()).flatten();
         #[cfg(windows)]
         let field = snap.as_ref().map(|(k, t)| (k.as_str(), t.as_str()));
         if shown.as_ref().is_some_and(|h| h.expired(field)) {
@@ -186,10 +199,12 @@ fn watch(shell: &mut Shell, mut checker: Checker) -> Res<()> {
         let judged = watcher.observe(now, field);
         let result = checker.review_all(&judged);
         if let Ok(found) = &result {
-            count(Some(&shell.data), judged.len(), found.len());
-            if !judged.is_empty() {
-                if matches!(shell.status, Status::Error(_)) {
-                    shell.status = Status::Watching;
+            let saved = count(Some(&shell.data), judged.len(), found.len());
+            if !saved {
+                shell.set(Status::Error(tray::SAVE_FAILED.into()));
+            } else if !judged.is_empty() {
+                if matches!(shell.state.status, Status::Error(_)) {
+                    shell.state = shell.state.ready();
                 }
                 shell.refresh(); // 오늘 점수
             }
@@ -197,11 +212,13 @@ fn watch(shell: &mut Shell, mut checker: Checker) -> Res<()> {
         match result {
             Ok(found) if !found.is_empty() && field.is_some_and(|(k, _)| !shown.as_ref().is_some_and(|h| h.covers(k, &found))) => {
                 let Some((k, t)) = field else { continue };
-                record(&history_path, app_name(k), &found);
+                if !record(&history_path, app_name(k), &found) {
+                    shell.set(Status::Error(tray::SAVE_FAILED.into()));
+                }
                 let h = hint::Shown::new(k, t, found);
                 show(&shell.ui, &h.items);
                 shown = Some(h);
-                if shell.status == Status::ApplyFailed {
+                if shell.state.status == Status::ApplyFailed {
                     shell.set(Status::Watching);
                 }
             }
