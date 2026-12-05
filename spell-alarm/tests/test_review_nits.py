@@ -22,8 +22,6 @@ def test_toggle_during_start_shows_paused_after_start(tmp_path):
         assert _first_two(tmp_path, "--status", start, "--events", "toggle")[1] == "감시 켜기"
         assert _first_two(tmp_path, "--status", start, "--events", "toggle,ready") == ["감시 꺼짐", "감시 켜기"]
         assert _first_two(tmp_path, "--status", start, "--events", "ready") == ["감시 중", "감시 끄기"]
-    # 앱의 시작 끝은 같은 규칙(ready)을 쓴다
-    assert "ready()" in (SRC / "app.rs").read_text(encoding="utf-8")
 
 
 def test_toggle_clears_error_but_not_start_failure(tmp_path):
@@ -51,23 +49,32 @@ def test_fetch_removes_leftover_parts(tmp_path):
     assert sorted(p.name for p in models.iterdir()) == ["a.bin"]
 
 
+def _watch_alert(history):
+    _build()
+    snaps = [(0, "B", 0, WRONG), (900, "B", 0, WRONG)]
+    return subprocess.run(
+        [str(BIN), "watch", "--stdin", "--history", str(history), *_model_args()],
+        input="\n".join(f"{ms}\t{k}\t{s}\t{t}" for ms, k, s, t in snaps) + "\n", capture_output=True, text=True,
+    )
+
+
 def test_history_write_failure_is_reported(tmp_path):
     """[task:spell-alarm-review-nits:T-04] 기록 파일 쓰기에 실패하면 터미널에는 안내하고, 앱은 같은 글을 메뉴 첫 줄 오류로 띄운다."""
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("", encoding="utf-8")
-    _build()
-    snaps = [(0, "B", 0, WRONG), (900, "B", 0, WRONG)]
-    out = subprocess.run(
-        [str(BIN), "watch", "--stdin", "--history", str(blocker / "history.tsv"), *_model_args()],
-        input="\n".join(f"{ms}\t{k}\t{s}\t{t}" for ms, k, s, t in snaps) + "\n", capture_output=True, text=True,
-    )
-    assert out.returncode == 0, out.stderr
-    assert "알림\t900" in out.stdout  # 쓰기 실패해도 감시는 계속
-    assert "오류: 기록 파일에 쓰지 못했습니다" in out.stderr.splitlines()
-    # 앱은 쓰기 결과를 받아 메뉴 첫 줄 오류로 띄운다
-    app = (SRC / "app.rs").read_text(encoding="utf-8")
-    assert "SAVE_FAILED" in app
-    assert "기록 파일에 쓰지 못했습니다" in _first_two(tmp_path, "--status", "save-failed")[0]
+    history_dir = tmp_path / "ok"
+    (history_dir / "history.tsv").mkdir(parents=True)  # 판정 수는 써지고 기록만 실패
+    for history in (blocker / "history.tsv", history_dir / "history.tsv"):
+        out = _watch_alert(history)
+        assert out.returncode == 0, out.stderr
+        assert "알림\t900" in out.stdout  # 쓰기 실패해도 감시는 계속
+        assert "오류: 기록 파일에 쓰지 못했습니다" in out.stderr.splitlines(), history
+    # 앱 상태 규칙: 실패하면 첫 줄 오류, 맞는 문장 판정으로는 안 지워지고 기록이 다시 써질 때 지워진다
+    failed = "오류: 기록 파일에 쓰지 못했습니다"
+    assert _first_two(tmp_path, "--events", "save-fail")[0] == failed
+    assert _first_two(tmp_path, "--events", "save-fail,judged")[0] == failed
+    assert _first_two(tmp_path, "--events", "save-fail,save-ok")[0] == "감시 중"
+    assert _first_two(tmp_path, "--status", "error:판정 오류", "--events", "judged")[0] == "감시 중"
 
 
 def test_main_header_describes_history():

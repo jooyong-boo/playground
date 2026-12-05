@@ -48,6 +48,31 @@ impl State {
     pub fn ready(&self) -> Self {
         Self { on: self.on, status: idle(self.on), started: true }
     }
+
+    fn with(&self, status: Status) -> Self {
+        Self { status, ..self.clone() }
+    }
+
+    fn save_failed(&self) -> bool {
+        matches!(&self.status, Status::Error(why) if why == SAVE_FAILED)
+    }
+
+    /// 문장을 판정함: 판정 오류 글은 지운다. 기록 실패 글은 기록이 다시 써질 때까지 남긴다.
+    pub fn judged(&self) -> Self {
+        match self.status {
+            Status::Error(_) if !self.save_failed() => self.ready(),
+            _ => self.clone(),
+        }
+    }
+
+    /// 기록 파일 쓰기 결과
+    pub fn saved(&self, ok: bool) -> Self {
+        match (ok, self.save_failed()) {
+            (false, _) => self.with(Status::Error(SAVE_FAILED.into())),
+            (true, true) => self.ready(),
+            (true, false) => self.clone(),
+        }
+    }
 }
 
 pub fn status_text(s: &Status) -> String {

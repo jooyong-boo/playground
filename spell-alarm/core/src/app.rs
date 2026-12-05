@@ -199,22 +199,19 @@ fn watch(shell: &mut Shell, engine: Engine) -> Res<()> {
         let judged = watcher.observe(now, field);
         let result = checker.review_all(&judged);
         if let Ok(found) = &result {
-            let saved = count(Some(&shell.data), judged.len(), found.len());
-            if !saved {
-                shell.set(Status::Error(tray::SAVE_FAILED.into()));
-            } else if !judged.is_empty() {
-                if matches!(shell.state.status, Status::Error(_)) {
-                    shell.state = shell.state.ready();
-                }
+            if !count(Some(&shell.data), judged.len(), found.len()) {
+                shell.state = shell.state.saved(false);
+            }
+            if !judged.is_empty() {
+                shell.state = shell.state.judged();
                 shell.refresh(); // 오늘 점수
             }
         }
         match result {
             Ok(found) if !found.is_empty() && field.is_some_and(|(k, _)| !shown.as_ref().is_some_and(|h| h.covers(k, &found))) => {
                 let Some((k, t)) = field else { continue };
-                if !record(&history_path, app_name(k), &found) {
-                    shell.set(Status::Error(tray::SAVE_FAILED.into()));
-                }
+                shell.state = shell.state.saved(record(&history_path, app_name(k), &found));
+                shell.refresh();
                 let h = hint::Shown::new(k, t, found);
                 show(&shell.ui, &h.items);
                 shown = Some(h);

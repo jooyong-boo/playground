@@ -126,6 +126,7 @@ fn quiet(cmd: Command) -> Command {
 }
 
 /// 내려받던 curl 을 끝낸다(앱 종료 때). 남은 .part 는 다음 ensure 가 지운다.
+/// ponytail: curl 을 띄운 직후·해시 확인·tar 푸는 중에 끄면 놓칠 수 있다(틈이 짧아 두었다).
 pub fn cancel() {
     if let Some(mut child) = CURL.lock().ok().and_then(|mut c| c.take()) {
         let _ = child.kill();
@@ -133,24 +134,23 @@ pub fn cancel() {
     }
 }
 
-/// 지난 실행에서 끊겨 남은 .part 파일·.unpack 폴더를 지운다.
-fn remove_leftovers(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
+/// 지난 실행에서 끊겨 남은 .part 파일·.unpack 폴더를 지운다. 못 지워도 시작은 막지 않는다(curl -o 가 덮어쓴다).
+fn remove_leftovers(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for path in entries.flatten().map(|e| e.path()) {
         match path.extension().and_then(|e| e.to_str()) {
-            Some("part") => fs::remove_file(&path)?,
-            Some("unpack") => fs::remove_dir_all(&path)?,
+            Some("part") => drop(fs::remove_file(&path)),
+            Some("unpack") => drop(fs::remove_dir_all(&path)),
             _ => {}
         }
     }
-    Ok(())
 }
 
 /// 빠졌거나 망가진 모델만 받는다. 실패하면 임시 파일을 지우고 오류를 돌려준다(다음 실행 때 다시 받는다).
 /// `progress(i, n, 이름)` 은 받기 시작할 때마다 부른다(1부터).
 pub fn ensure(sources: &[Source], dir: &Path, progress: &mut dyn FnMut(usize, usize, &str)) -> Res<()> {
     fs::create_dir_all(dir)?;
-    remove_leftovers(dir)?;
+    remove_leftovers(dir);
     let missing: Vec<&Source> = sources.iter().filter(|s| !s.is_ready(dir)).collect();
     for (i, s) in missing.iter().enumerate() {
         progress(i + 1, missing.len(), &s.dest);

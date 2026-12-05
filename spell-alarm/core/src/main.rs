@@ -381,7 +381,6 @@ fn menu_cmd(args: &[String]) -> Res<()> {
         Some("loading") => tray::Status::Loading,
         Some("permission") => tray::Status::NeedPermission,
         Some("apply-failed") => tray::Status::ApplyFailed,
-        Some("save-failed") => tray::Status::Error(tray::SAVE_FAILED.into()),
         Some(s) if s.starts_with("error:") => tray::Status::Error(s[6..].into()),
         Some(s) if s.starts_with("downloading:") => {
             let mut p = s[12..].splitn(3, '/');
@@ -398,6 +397,9 @@ fn menu_cmd(args: &[String]) -> Res<()> {
         state = match event {
             "toggle" => state.toggle(),
             "ready" => state.ready(),
+            "judged" => state.judged(),
+            "save-fail" => state.saved(false),
+            "save-ok" => state.saved(true),
             _ => return Err(format!("알 수 없는 사건: {event}").into()),
         };
     }
