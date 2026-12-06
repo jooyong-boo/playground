@@ -10,21 +10,22 @@
 |---|---|---|
 | app | T-04 | `dist/` 의 `spell-alarm.app` 더블클릭 → 메뉴 막대 `맞춤`, 손쉬운 사용 목록에 `spell-alarm`, 메뉴 5개 동작 (터미널의 `spell-core` 는 먼저 끔) |
 | app | T-05 | Windows: 콘솔 창 없이 알림 영역 아이콘·메뉴, 첫 실행 모델 받기 때도 창 없음 |
+| review-nits | T-06·T-07 | 내려받기 중 [종료] 뒤 curl 없음, macOS 메뉴 즉시 반영, Windows 트레이 바깥 클릭·탐색기 재시작 |
 | jamo | T-04 | Orca·Terminal 의 Claude Code 입력 칸에서 낱자 오탐 없음 |
 | history | T-07 | 소리 없이 말풍선, [오탐]·[적용]·[✕] 가 history.tsv 에 반영 |
 | study | T-05 | 메뉴 [공부 노트 열기] 의 study.html 이 읽기 좋음 |
 | bubble-actions | T-03~T-05 | Slack·Chrome [적용], Windows 같은 동작 (카카오톡 T-06 은 AXValue 로 넣어 확인함) |
 | 그 밖 | | overlay T-04~06, watch T-06~08, rust-core T-01·T-06·T-07·T-09 (주로 Windows VM) |
 
-### 2. 리뷰 사소 지적 (고칠지 사용자 결정)
-- 시작 중 [감시 끄기] → 시작 뒤 상태 줄이 "감시 중"으로 보임 (`core/src/app.rs` start 끝에서 `shell.on` 반영)
-- 오류 상태에서 감시 끄면 오류 글이 남음 (Toggle 에서 정리)
-- Windows `Uia::new` 실패 시 메뉴에 오류 없이 종료 (start 안으로 옮기기)
-- 내려받기 중 [종료] → curl 자식·`.part` 남을 수 있음
-- Windows 트레이: 숨은 창이 NOACTIVATE·TRANSPARENT 스타일이라 메뉴 바깥 클릭으로 안 닫힐 수 있음, `WM_NULL`·`TaskbarCreated` 처리 없음 (트레이 전용 일반 숨은 창으로)
-- macOS 메뉴 동작이 늦게 오면 다음 이벤트까지 밀릴 수 있음 (pump 끝에서 `picked()` 한 번 더)
-- `count`·`record` 쓰기 실패가 앱에서 안 보임, `main.rs` 머리 주석 "저장하지 않는다" 낡음
-- 앞선 지적: 늦게 반영하는 앱에서 두 번 바뀜, 선택 확인 안 함, 커서 기준 OS 별 차이, [적용] 실패해도 줄이 빠짐, 칸 키가 느슨함 (아래 5번 참고)
+### 2. 리뷰 사소 지적 — 고침 (2026-12-06, `.harness/tasks/spell-alarm-review-nits.md`, 브랜치 fix/spell-alarm-review-nits)
+- 자동 T-01~T-05 통과. 켜기/끄기·판정·기록 결과에 따른 메뉴 첫 줄 규칙은 `tray::State`(toggle·ready·judged·saved), `spell-core menu .. --events toggle,ready,judged,save-fail,save-ok [--start-failed]` 로 확인한다.
+- 수동 확인(2026-12-06, 에이전트가 조작, 체크는 사용자 몫):
+  - T-06 macOS 확인함: 빈 모델 폴더로 `.app` 실행 → curl 내려받는 중 메뉴 [종료] → 앱·curl 모두 끝남(.part 남음, 다음 실행 때 지움). [기록 폴더 열기] 를 마우스 안 움직이고 고르면 0.5초 안에 Finder 열림. 메뉴 막대 `맞춤` 아이콘은 LG 모니터 메뉴 막대(자동 숨김)에 뜬다 — 처음엔 숨김 때문에 안 보였을 뿐.
+  - T-07 Windows VM(Arm 3, 열 때 Fusion 이 키체인 암호 사용) 일부 확인: 트레이 메뉴(감시 중·감시 끄기·오늘 점수·공부 노트·기록 폴더·종료) 열림, 메뉴 바깥 클릭으로 닫힘, 탐색기 다시 시작 뒤 아이콘이 다시 뜨고 툴팁 `맞춤법 경고: 감시 중`·메뉴 열림.
+  - T-07 내려받기 중 [종료] 확인함: 모델 폴더 비우고 실행 → curl·spell-alarm 실행 중 → 트레이 창(SpellAlarmTray)에 오른쪽 클릭 메시지(WM_APP+1, WM_RBUTTONUP)를 보내 메뉴를 열고 키보드로 [종료] → 3초 뒤 curl·spell-alarm 모두 없음, `.part` 만 남음. 실제 마우스 클릭이 아니라 같은 메시지로 연 것(VM 마우스가 자꾸 어긋남).
+  - VM 에 남긴 것: `Downloads\t07` 폴더, 알림 영역 설정 spell-alarm 아이콘 항상 표시(IsPromoted=1). 모델 폴더는 지움(원래 없었음).
+- 알려진 한계: curl 을 띄운 직후·해시 확인·tar 푸는 중에 [종료] 하면 curl·tar 를 놓칠 수 있다. 기록 실패 글은 history.tsv 가 다시 써질 때(다음 알림)까지 남는다.
+- 앞선 지적(그대로): 늦게 반영하는 앱에서 두 번 바뀜, 선택 확인 안 함, 커서 기준 OS 별 차이, [적용] 실패해도 줄이 빠짐, 칸 키가 느슨함 (아래 5번 참고)
 
 ### 3. 배포 마무리
 - 서드파티 고지문(et5·Kiwi·onnxruntime) 동봉 — rust-core T-01

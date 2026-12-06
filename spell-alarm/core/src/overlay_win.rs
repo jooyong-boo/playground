@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP,
+    PostMessageW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_NULL, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -49,6 +50,9 @@ thread_local! {
     static CLICKED: RefCell<Option<Action>> = const { RefCell::new(None) };
     static FONT: RefCell<HFONT> = RefCell::new(HFONT::default());
     static MENU: RefCell<Vec<(String, Option<Command>)>> = const { RefCell::new(Vec::new()) };
+    /// 알림 영역 아이콘 등록 정보(탐색기가 다시 뜨면 그대로 다시 등록한다)
+    static ICON: RefCell<Option<NOTIFYICONDATAW>> = const { RefCell::new(None) };
+    static TASKBAR_CREATED: RefCell<u32> = const { RefCell::new(0) };
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -57,6 +61,15 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// 아이콘을 누르면 메뉴를 띄우고, 고른 항목을 CLICKED 에 넣는다.
 extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg != 0 && msg == TASKBAR_CREATED.with(|t| *t.borrow()) {
+        // 탐색기가 다시 시작되면 아이콘이 사라지므로 다시 등록한다
+        if let Some(data) = ICON.with(|i| *i.borrow()) {
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_ADD, &data);
+            }
+        }
+        return LRESULT(0);
+    }
     let event = (lp.0 & 0xFFFF) as u32;
     if msg != WM_TRAY || (event != WM_RBUTTONUP && event != WM_LBUTTONUP) {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
@@ -76,6 +89,7 @@ extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         let _ = GetCursorPos(&mut at);
         let _ = SetForegroundWindow(hwnd); // 이렇게 해야 메뉴 바깥을 누르면 메뉴가 닫힌다
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, None, hwnd, None).0 as usize;
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)); // 메뉴를 바로 다시 열 수 있게(TrackPopupMenu 문서)
         let _ = DestroyMenu(menu);
         let cmd = picked.checked_sub(FIRST_CMD).and_then(|i| items.get(i)).and_then(|(_, c)| *c);
         if let Some(c) = cmd {
@@ -142,6 +156,19 @@ fn make_window(class: PCWSTR, color: COLORREF, proc_: WndProc, clickable: bool) 
     }
 }
 
+/// 알림 영역 아이콘 메시지만 받는 숨은 창. 일반 창이어야 메뉴 바깥 클릭으로 메뉴가 닫히고,
+/// 최상위 창이어야(메시지 전용 창 아님) 탐색기가 보내는 TaskbarCreated 를 받는다.
+fn tray_window() -> windows::core::Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        let class = w!("SpellAlarmTray");
+        let wc = WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: instance.into(), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        TASKBAR_CREATED.with(|t| *t.borrow_mut() = RegisterWindowMessageW(w!("TaskbarCreated")));
+        CreateWindowExW(WINDOW_EX_STYLE(0), class, None, WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(instance.into()), None)
+    }
+}
+
 fn monitor(x: i32, y: i32, primary: bool) -> Rect {
     unsafe {
         let flag = if primary { MONITOR_DEFAULTTOPRIMARY } else { MONITOR_DEFAULTTONEAREST };
@@ -186,7 +213,7 @@ impl Overlay {
         }
         let bubble = make_window(w!("SpellAlarmBubble"), BUBBLE_BG, bubble_proc, true)?;
         let edges = (0..4).map(|_| make_window(w!("SpellAlarmEdge"), EDGE_RED, plain_proc, false)).collect::<windows::core::Result<_>>()?;
-        let tray = make_window(w!("SpellAlarmTray"), BUBBLE_BG, tray_proc, false)?;
+        let tray = tray_window()?;
         let data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: tray,
@@ -197,6 +224,7 @@ impl Overlay {
             ..Default::default()
         };
         unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok()? };
+        ICON.with(|i| *i.borrow_mut() = Some(data));
         Ok(Self { bubble, edges, tray })
     }
 
@@ -214,6 +242,11 @@ impl Overlay {
         unsafe {
             let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
         }
+        ICON.with(|i| {
+            if let Some(saved) = i.borrow_mut().as_mut() {
+                saved.szTip = data.szTip;
+            }
+        });
     }
 
     fn measure(text: &str) -> (Vec<u16>, i32, i32) {
