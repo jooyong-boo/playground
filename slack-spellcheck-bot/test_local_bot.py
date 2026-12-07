@@ -66,14 +66,16 @@ def test_no_reply_when_clean(engine):
 
 
 def test_skips_without_engine(engine):
-    """[task:slack-local-spellcheck:T-03] 봇·subtype·(코드·URL·멘션 빼고) 5자 미만 메시지는 엔진에 넘기지 않는다."""
+    """[task:slack-local-spellcheck:T-03] 봇·subtype·(코드·URL·멘션 빼고) 2자 미만 메시지는 엔진에 넘기지 않고, 4자짜리 짧은 메시지는 판정한다."""
     for event in [{**EVENT, "bot_id": "B1"},
                   {**EVENT, "subtype": "message_changed"},
-                  {**EVENT, "text": "ㅇㅋ 굿 "},
-                  {**EVENT, "text": "<@U123> 됬다 `안되요 몇일 됬다`"},
+                  {**EVENT, "text": "ㅇ "},
+                  {**EVENT, "text": "<@U123> 됬 `안되요 몇일 됬다`"},
                   {**EVENT, "text": "<https://example.com/됬다>"}]:
         assert run(event, engine).posts == []
     assert lines_seen(engine) == []
+    run({**EVENT, "text": "외않됀데"}, engine)
+    assert lines_seen(engine) == ["외않됀데"]
 
 
 def test_multiline_one_reply(engine):
@@ -116,7 +118,7 @@ def test_attribution_line_not_judged(engine):
     """[task:slack-local-spellcheck:T-08] 슬랙이 붙이는 출처 줄(다음을 사용하여 보냄 @앱, Sent using @앱)은 판정하지 않고, 그 줄만 빼면 맞는 메시지엔 답글이 없다."""
     assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요" + FOOTER}, engine).posts == []
     assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요\n*Sent using* <@U1|Claude>"}, engine).posts == []
-    assert run({**EVENT, "text": "ㅇㅋ" + FOOTER}, engine).posts == []  # 출처 줄을 빼면 5자 미만
+    assert run({**EVENT, "text": "ㅇ" + FOOTER}, engine).posts == []  # 출처 줄을 빼면 2자 미만
     assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요 *다음을 사용하여 보냄*\u00a0<@U1|Claude>"}, engine).posts == []  # 같은 줄·NBSP
     slack = run({**EVENT, "text": "오늘 회의 됬다" + FOOTER}, engine)
     assert len(slack.posts) == 1

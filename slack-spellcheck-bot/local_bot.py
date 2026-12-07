@@ -12,7 +12,7 @@ from pathlib import Path
 
 from slack_sdk.errors import SlackApiError
 
-from bot import CODE_OR_URL, should_check, slack_escape
+from bot import CODE_OR_URL, slack_escape
 
 log = logging.getLogger("spellcheck-local")
 
@@ -21,6 +21,7 @@ DEFAULT_SPELL_CORE = ROOT / "spell-alarm" / "core" / "target" / "release" / "spe
 DATA_DIR = Path.home() / "Library" / "Application Support" / "spell-alarm"
 DEFAULT_MODELS = DATA_DIR / "models"
 DEFAULT_HISTORY = DATA_DIR / "slack-history.tsv"  # spell-alarm 의 history.tsv 와 같은 형식, 파일만 따로(앱과 동시에 고쳐 쓰지 않게)
+MIN_CHARS = 2  # 공백 제외 이보다 짧으면 판정하지 않는다(bot.py 는 5). `외않됀데` 같은 짧은 오타도 잡으려고
 ENGINE_TIMEOUT = 20.0  # 첫 줄은 모델을 불러오느라 1~2초 걸린다
 HISTORY_ROWS = 1000
 HISTORY_COLS = 5  # 시각 · 앱 · 문장 · 틀린말→고친말( / 로 이음) · 반응(오탐|빈칸)
@@ -150,6 +151,12 @@ def mark_false_alarm(path: Path, sentence: str) -> None:
             write_history(path, rows)
     except OSError:
         log.exception("오탐 기록 실패: %s", path)
+
+
+def should_check(event: dict) -> bool:
+    if event.get("bot_id") or event.get("subtype"):
+        return False
+    return len(re.sub(r"\s", "", CODE_OR_URL.sub("", event.get("text") or ""))) >= MIN_CHARS
 
 
 def without_attribution(text: str) -> str:
