@@ -104,6 +104,15 @@ jobs:
           path: e2e-packaged/
           retention-days: 7
 
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: desktop-assistant-windows
+          path: desktop-assistant/release/*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   release:
     name: 서명된 릴리스 초안
     # desktop-assistant-v* 태그에서만, 서명 비밀값이 모두 있을 때만 초안(draft) 릴리스를 만든다
