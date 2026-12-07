@@ -72,6 +72,22 @@ def test_no_reply_when_correct(tmp_path):
     assert slack.posts == []
 
 
+def test_no_reply_when_fixes_are_noop(tmp_path):
+    """[task:slack-spellcheck-bot:T-02] 모델이 has_error=true 여도 틀린 말과 고친 말이 같으면 답글을 달지 않는다."""
+    noop = bot.Verdict(has_error=True, corrected="넵",
+                       fixes=[bot.Fix(wrong="다음을 사용하여 보냄", right="다음을 사용하여 보냄", reason="오류 없음")])
+    slack, _, _ = run(EVENT, noop, tmp_path=tmp_path)
+    assert slack.posts == []
+
+
+def test_reply_drops_noop_fixes(tmp_path):
+    """[task:slack-spellcheck-bot:T-01] 진짜 수정과 같은 말 항목이 섞이면 진짜 수정만 답글에 남긴다."""
+    mixed = WRONG.model_copy(update={"fixes": [*WRONG.fixes, bot.Fix(wrong="오늘", right="오늘", reason="오류 없음")]})
+    slack, _, _ = run(EVENT, mixed, tmp_path=tmp_path)
+    assert len(slack.posts) == 1
+    assert "`오늘`" not in slack.posts[0]["text"]
+
+
 def test_skips_bot_subtype_short(tmp_path):
     """[task:slack-spellcheck-bot:T-03] 봇·subtype·5자 미만 메시지는 Claude 를 호출하지 않는다."""
     for event in [{**EVENT, "bot_id": "B1"},

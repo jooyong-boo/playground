@@ -18,7 +18,7 @@ display_information:
   name: 맞춤법봇
 features:
   bot_user:
-    display_name: 맞춤법봇
+    display_name: spellcheck-bot   # 영문 소문자·숫자·-_ 만 허용
     always_online: true
 oauth_config:
   scopes:

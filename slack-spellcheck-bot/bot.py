@@ -125,8 +125,13 @@ def handle_message(event: dict, slack, claude, model: str, usage_log: Path) -> N
     except ValidationError:
         log.exception("Claude 응답이 판정 형식과 다름")
         return
-    if verdict is None or not verdict.has_error or not verdict.fixes:
+    if verdict is None or not verdict.has_error:
         return
+    # 모델이 has_error=true 와 함께 틀린 말 == 고친 말("오류 없음") 항목을 내는 경우가 실측에서 나왔다.
+    fixes = [f for f in verdict.fixes if f.wrong.strip() != f.right.strip()]
+    if not fixes:
+        return
+    verdict = verdict.model_copy(update={"fixes": fixes})
     slack.chat_postMessage(
         channel=event["channel"],
         thread_ts=event.get("thread_ts") or event["ts"],
