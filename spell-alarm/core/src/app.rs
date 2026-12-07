@@ -1,7 +1,7 @@
 //! 터미널 없이 도는 앱: 메뉴 막대(macOS)·알림 영역(Windows) 아이콘을 먼저 띄우고,
 //! 모델 내려받기 → (macOS) 권한 대기 → 감시·알림. 안내 글은 모두 메뉴 첫 줄(tray::Status)로 보인다.
 use crate::hint::{self, Action};
-use crate::tray::{self, Command, State, Status};
+use crate::tray::{self, Command, Notice, State, Status};
 use crate::{Checker, POLL, Res, app_name, count, fetch, history, models_dir, record, study};
 #[cfg(target_os = "macos")]
 use crate::{ax, own_pids, overlay_mac::Overlay, permission};
@@ -19,12 +19,23 @@ struct Shell {
     ui: Overlay,
     data: PathBuf,
     state: State,
+    /// 떠 있는 실행 알림: 닫을 때, 실행 직후 알림이면(상태 글을 따라 바뀜) true
+    notice: Option<(Instant, bool)>,
 }
 
 impl Shell {
     fn set(&mut self, status: Status) {
         self.state = State { status, ..self.state.clone() };
         self.refresh();
+        if let Some((_, true)) = self.notice {
+            self.ui.notice(&tray::notice_lines(Notice::Launch(&self.state.status)));
+        }
+    }
+
+    /// 실행 알림을 띄우고 NOTICE_MS 뒤 닫는다. follows 면 그동안 상태 글이 바뀔 때 함께 바꾼다.
+    fn notify(&mut self, notice: Notice, follows: bool) {
+        self.ui.notice(&tray::notice_lines(notice));
+        self.notice = Some((Instant::now() + Duration::from_millis(tray::NOTICE_MS), follows));
     }
 
     fn refresh(&self) {
@@ -47,6 +58,10 @@ impl Shell {
 
     /// 화면 이벤트를 처리한다. 메뉴의 켜기/끄기·열기는 여기서 처리하고, 말풍선 버튼과 [종료] 는 돌려준다.
     fn pump(&mut self, wait: Duration) -> Option<Action> {
+        if self.notice.is_some_and(|(until, _)| Instant::now() >= until) {
+            self.ui.hide_notice();
+            self.notice = None;
+        }
         match self.ui.pump(wait)? {
             Action::Menu(Command::Toggle) => {
                 self.state = self.state.toggle();
@@ -110,13 +125,16 @@ fn download(shell: &mut Shell, dir: &Path) -> Res<bool> {
 pub fn run() -> Res<()> {
     let ui = Overlay::new()?;
     let data = history::data_dir().ok_or("홈 폴더를 알 수 없음")?;
-    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false } };
+    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false }, notice: None };
     shell.refresh();
+    shell.notify(Notice::Launch(&Status::Loading), true); // 창이 없는 앱이라 켜졌다는 것을 바로 보인다
     let result = match start(&mut shell) {
         Ok(Some(engine)) => watch(&mut shell, engine),
         Ok(None) => Ok(()),
         Err(e) => {
-            shell.set(Status::Error(e.to_string()));
+            let failed = Status::Error(e.to_string());
+            shell.notify(Notice::Failed(&failed), false);
+            shell.set(failed);
             shell.idle_until_quit();
             Ok(())
         }
@@ -160,6 +178,7 @@ fn start(shell: &mut Shell) -> Res<Option<Engine>> {
     };
     shell.state = shell.state.ready(); // 시작 중에 누른 켜기/끄기를 반영
     shell.refresh();
+    shell.notify(Notice::Ready(shell.state.on), false);
     Ok(Some(engine))
 }
 

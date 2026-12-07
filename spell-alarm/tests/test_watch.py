@@ -263,6 +263,7 @@ ZIPS = {
         "spell-alarm/spell-alarm.app/Contents/Info.plist",
         "spell-alarm/spell-alarm.app/Contents/MacOS/spell-alarm",
         "spell-alarm/spell-alarm.app/Contents/MacOS/libkiwi.0.dylib",
+        "spell-alarm/spell-alarm.app/Contents/Resources/AppIcon.icns",
         "spell-alarm/spell-alarm.app/Contents/_CodeSignature/CodeResources",
         "spell-alarm/README.txt",
     },

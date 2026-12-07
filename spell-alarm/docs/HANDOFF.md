@@ -74,8 +74,8 @@
 - `spell-core`(배포 이름 `spell-alarm`)를 인자 없이 실행하면 모델 확인·내려받기 → (macOS) 손쉬운 사용 권한 안내 → 200ms 마다 입력 칸을 읽어 800ms 동안 그대로면 새 문장만 판정 → 오류면 말풍선(2단계-3에서 창 흔들기 대체, history 작업에서 경고음 제거).
 - 모델: `core/models.tsv` — et5 세 파일은 HF `hueyjeong/et5-typos-corrector-onnx-q8` 리비전 7f6bbb3 고정, Kiwi 는 GitHub 릴리스 `kiwi_model_v0.25.0_base.tgz`(kiwipiepy_model 0.25.1 과 100문장 Kiwi 판정 같음). 저장 위치: macOS `~/Library/Application Support/spell-alarm/models`, Windows `%LOCALAPPDATA%\spell-alarm\models`. 받기는 OS 의 curl·tar 를 쓴다.
 - 배포 묶음: `sh scripts/package.sh` → `dist/` (모델 없음, 서명·공증 안 함 — macOS 는 임시 서명만)
-  - `spell-alarm-macos-arm64.zip` 15.7 MB (spell-alarm.app — Info.plist·MacOS/spell-alarm·MacOS/libkiwi.0.dylib, README.txt)
-  - `spell-alarm-windows-x64.zip` 20.7 MB (spell-alarm.exe 창 없는 GUI 실행 파일, kiwi.dll, DirectML.dll, README.txt)
+  - `spell-alarm-macos-arm64.zip` 15.8 MB (spell-alarm.app — Info.plist·MacOS/spell-alarm·MacOS/libkiwi.0.dylib·Resources/AppIcon.icns, README.txt)
+  - `spell-alarm-windows-x64.zip` 20.7 MB (spell-alarm.exe 창 없는 GUI 실행 파일·아이콘 리소스, kiwi.dll, DirectML.dll, README.txt)
 - 알려진 한계: 입력 칸 구분은 앱+역할 기준이라 같은 앱의 두 칸을 오가면 한 칸으로 본다(글이 바뀌니 판정은 다시 대기). 치다가 단어 중간에서 0.8초 멈추면 덜 친 문장(예: "고마")을 판정해 오탐이 날 수 있다 — T-07 실사용에서 확인.
 - 배포 전 남은 것: 서드파티 고지문(Apache-2.0·MIT) 동봉, 서명·공증, 라이선스 확인(docs/LICENSES.md).
 

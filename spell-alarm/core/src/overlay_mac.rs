@@ -5,13 +5,13 @@
 use crate::hint::{self, Action, Rect};
 use crate::tray::Command;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSEventMask, NSEventType, NSFont, NSMenu,
+    NSImage, NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSEventMask, NSEventType, NSFont, NSMenu,
     NSMenuItem, NSPanel, NSScreen, NSStatusBar, NSStatusItem, NSStatusWindowLevel, NSTextField, NSWindowCollectionBehavior,
     NSWindowStyleMask,
 };
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSData, NSDate, NSDefaultRunLoopMode, NSObject, NSPoint, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,14 @@ const COL_GAP: f64 = 14.0;
 const EDGE: f64 = 6.0;
 const FONT_SIZE: f64 = 15.0;
 const VARIABLE_LENGTH: f64 = -1.0; // NSVariableStatusItemLength
+/// 그림을 못 읽으면 대신 쓰는 글
 const ICON: &str = "맞춤";
+/// 메뉴 막대 아이콘(흑백 템플릿, 18pt @2x). scripts/make_icons.sh 로 만든다
+const MENUBAR_PNG: &[u8] = include_bytes!("../../assets/menubar.png");
+const MENUBAR_WARN_PNG: &[u8] = include_bytes!("../../assets/menubar-warn.png");
+const MENUBAR_PT: f64 = 18.0;
+/// 실행 알림을 화면 가장자리·아이콘에서 띄우는 거리
+const NOTICE_GAP: f64 = 8.0;
 
 thread_local! {
     /// 메뉴에서 누른 항목 번호(tag)
@@ -55,6 +62,16 @@ struct Tray {
     target: Retained<MenuTarget>,
     menu: RefCell<Vec<(String, Option<Command>)>>,
     warn: Cell<bool>,
+    /// 보통·경고 아이콘
+    icons: Option<(Retained<NSImage>, Retained<NSImage>)>,
+}
+
+/// 메뉴 막대용 템플릿 그림: 시스템이 라이트·다크에 맞춰 색을 칠한다
+fn menubar_image(png: &[u8]) -> Option<Retained<NSImage>> {
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))?;
+    image.setSize(NSSize::new(MENUBAR_PT, MENUBAR_PT));
+    image.setTemplate(true);
+    Some(image)
 }
 
 pub struct Overlay {
@@ -66,6 +83,9 @@ pub struct Overlay {
     labels: RefCell<Vec<Retained<NSTextField>>>,
     hits: RefCell<Vec<(NSRect, Action)>>,
     tray: Tray,
+    /// 실행 알림(누를 수 없음)과 그 글
+    notice: Retained<NSPanel>,
+    notice_labels: RefCell<Vec<Retained<NSTextField>>>,
 }
 
 fn panel(mtm: MainThreadMarker, color: &NSColor, clickable: bool) -> Retained<NSPanel> {
@@ -134,17 +154,23 @@ impl Overlay {
         let red = NSColor::colorWithSRGBRed_green_blue_alpha(0.9, 0.15, 0.15, 0.9);
         let edges = (0..4).map(|_| panel(mtm, &red, false)).collect();
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(VARIABLE_LENGTH);
-        let tray = Tray { item, target: MenuTarget::new(mtm), menu: RefCell::default(), warn: Cell::new(false) };
-        Ok(Self { mtm, app, bubble, edges, labels: RefCell::default(), hits: RefCell::default(), tray })
+        let icons = menubar_image(MENUBAR_PNG).zip(menubar_image(MENUBAR_WARN_PNG));
+        let tray = Tray { item, target: MenuTarget::new(mtm), menu: RefCell::default(), warn: Cell::new(false), icons };
+        let notice = panel(mtm, &NSColor::colorWithSRGBRed_green_blue_alpha(0.13, 0.13, 0.15, 0.95), false);
+        let notice_labels = RefCell::default();
+        Ok(Self { mtm, app, bubble, edges, labels: RefCell::default(), hits: RefCell::default(), tray, notice, notice_labels })
     }
 
-    /// 메뉴 글이 바뀌었을 때만 메뉴를 다시 만든다. warn 이면 아이콘 글 뒤에 `!` 를 붙인다.
+    /// 메뉴 글이 바뀌었을 때만 메뉴를 다시 만든다. warn 이면 경고 점이 붙은 아이콘으로 바꾼다.
     pub fn set_menu(&self, items: &[(String, Option<Command>)], warn: bool) {
         let t = &self.tray;
         if warn != t.warn.get() || t.menu.borrow().is_empty() {
             t.warn.set(warn);
             if let Some(button) = t.item.button(self.mtm) {
-                button.setTitle(&NSString::from_str(if warn { "맞춤 !" } else { ICON }));
+                match &t.icons {
+                    Some((icon, warn_icon)) => button.setImage(Some(if warn { warn_icon } else { icon })),
+                    None => button.setTitle(&NSString::from_str(if warn { "맞춤 !" } else { ICON })),
+                }
             }
         }
         if *t.menu.borrow() == items {
@@ -263,6 +289,36 @@ impl Overlay {
                 }
             }
         }
+    }
+
+    /// 실행 알림: 메뉴 막대 아이콘 바로 아래에 줄들을 띄운다(아이콘 자리를 모르면 화면 오른쪽 위).
+    pub fn notice(&self, lines: &[String]) {
+        let mtm = self.mtm;
+        let (white, gray) = (NSColor::whiteColor(), NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.78, 0.8, 1.0));
+        let labels: Vec<_> = lines.iter().enumerate().map(|(i, t)| label(mtm, t, if i == 0 { &white } else { &gray })).collect();
+        let row_h = labels.iter().map(|l| l.fittingSize().height).fold(0.0, f64::max);
+        let n = labels.len() as f64;
+        let w = labels.iter().map(|l| l.fittingSize().width).fold(0.0, f64::max) + 2.0 * PAD;
+        let h = 2.0 * PAD + n * row_h + (n - 1.0).max(0.0) * ROW_GAP;
+        for (k, l) in labels.iter().enumerate() {
+            l.setFrame(NSRect::new(NSPoint::new(PAD, h - PAD - (k as f64 + 1.0) * row_h - k as f64 * ROW_GAP), l.fittingSize()));
+        }
+        if let Some(view) = self.notice.contentView() {
+            self.notice_labels.borrow().iter().for_each(|l| l.removeFromSuperview());
+            labels.iter().for_each(|l| view.addSubview(l));
+        }
+        *self.notice_labels.borrow_mut() = labels;
+        let icon = self.tray.item.button(mtm).and_then(|b| b.window());
+        let Some(area) = icon.as_ref().and_then(|w| w.screen()).or_else(|| NSScreen::mainScreen(mtm)).map(|s| s.visibleFrame()) else { return };
+        let (left, right) = (area.origin.x + NOTICE_GAP, area.origin.x + area.size.width - w - NOTICE_GAP);
+        let x = icon.map_or(right, |win| { let f = win.frame(); f.origin.x + f.size.width / 2.0 - w / 2.0 }).clamp(left, right.max(left));
+        let y = area.origin.y + area.size.height - h - NOTICE_GAP;
+        self.notice.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), true);
+        self.notice.orderFrontRegardless();
+    }
+
+    pub fn hide_notice(&self) {
+        self.notice.orderOut(None);
     }
 
     pub fn hide(&self) {

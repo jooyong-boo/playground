@@ -8,6 +8,7 @@
 //!   judge --et5 <폴더> --kiwi <폴더>   줄마다 "판정(0|1)\t밀리초", 끝에 "rss_mb\t값"
 //!   watch --stdin --et5 <폴더> --kiwi <폴더>   가짜 입력 칸으로 감시 규칙 확인 (tests/test_watch.py)
 //!   fetch --manifest <파일> --dir <폴더>       모델 내려받기 확인
+//!   notice launch|ready|failed [--status 상태] [--off]   실행 알림 말풍선 글
 //!   (인자 없음)                       앱: 모델 내려받기 → (macOS) 권한 안내 → 감시·알림
 //! 판정한 글은 알림이 난 문장만 이 컴퓨터의 history.tsv 에 남긴다(밖으로 보내지 않는다). 표준출력에는 판정·시간만.
 #[cfg(target_os = "macos")]
@@ -374,9 +375,9 @@ fn models_dir() -> Res<PathBuf> {
 }
 
 /// 메뉴 글 확인용: `menu <기록 폴더> <날짜> [--off] [--status 상태]`, 상태는 loading·downloading:i/n/이름·permission·apply-failed·error:글
-fn menu_cmd(args: &[String]) -> Res<()> {
-    let on = !args.iter().any(|a| a == "--off");
-    let status = match arg(args, "--status").as_deref() {
+/// `--status` 글을 상태로. 없으면 감시 중(--off 면 꺼짐).
+fn status_arg(args: &[String], on: bool) -> Res<tray::Status> {
+    Ok(match arg(args, "--status").as_deref() {
         None => if on { tray::Status::Watching } else { tray::Status::Paused },
         Some("loading") => tray::Status::Loading,
         Some("permission") => tray::Status::NeedPermission,
@@ -388,7 +389,27 @@ fn menu_cmd(args: &[String]) -> Res<()> {
             tray::Status::Downloading { i: i.ok_or("i")?.parse()?, n: n.ok_or("n")?.parse()?, name: name.unwrap_or_default().into() }
         }
         Some(s) => return Err(format!("알 수 없는 상태: {s}").into()),
+    })
+}
+
+/// 실행 알림 말풍선 글과 닫히는 시간(밀리초)
+fn notice_cmd(args: &[String]) -> Res<()> {
+    let on = !args.iter().any(|a| a == "--off");
+    let status = status_arg(args, on)?;
+    let notice = match args.get(2).map(String::as_str) {
+        Some("launch") => tray::Notice::Launch(&status),
+        Some("ready") => tray::Notice::Ready(on),
+        Some("failed") => tray::Notice::Failed(&status),
+        _ => return Err("notice launch|ready|failed [--status 상태] [--off]".into()),
     };
+    tray::notice_lines(notice).iter().for_each(|l| println!("{l}"));
+    println!("닫힘\t{}", tray::NOTICE_MS);
+    Ok(())
+}
+
+fn menu_cmd(args: &[String]) -> Res<()> {
+    let on = !args.iter().any(|a| a == "--off");
+    let status = status_arg(args, on)?;
     // 시작 전 상태이거나 --start-failed 면 아직 시작하지 않은 것
     let before = matches!(status, tray::Status::Loading | tray::Status::Downloading { .. } | tray::Status::NeedPermission);
     let started = !before && !args.iter().any(|a| a == "--start-failed");
@@ -458,6 +479,7 @@ fn main() -> ExitCode {
         }
         Some("study") if args.len() >= 3 => study_cmd(&args),
         Some("menu") if args.len() >= 4 => menu_cmd(&args),
+        Some("notice") => notice_cmd(&args),
         Some("diff") => std::io::stdin().lock().lines().try_for_each(|l| {
             let l = l?;
             let (orig, fixed) = l.split_once('\t').ok_or("입력 줄 형식이 틀림 (원문\t교정문)")?;

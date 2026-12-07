@@ -19,8 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
     RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
     WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP,
+    WS_EX_TRANSPARENT, WS_POPUP, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_GRAYED,
+    MF_SEPARATOR, MF_STRING, SetForegroundWindow, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXSMICON, SM_CYSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP,
     PostMessageW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_NULL, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
@@ -41,12 +41,18 @@ const WM_TRAY: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1;
 /// 메뉴 항목 번호는 0 이 "고르지 않음" 이라 1 부터
 const FIRST_CMD: usize = 1;
+/// exe 에 넣은 아이콘 번호(assets/icon.res, build.rs 가 링크)
+const ICON_ID: usize = 1;
+/// 실행 알림을 작업 영역 가장자리에서 띄우는 거리
+const NOTICE_GAP: i32 = 12;
 
 /// 말풍선에 그릴 글 조각: (자리, 글, 색, 누르면 할 일)
 type Piece = (RECT, Vec<u16>, COLORREF, Option<Action>);
 
 thread_local! {
     static PIECES: RefCell<Vec<Piece>> = const { RefCell::new(Vec::new()) };
+    /// 실행 알림에 그릴 글 조각
+    static NOTE: RefCell<Vec<Piece>> = const { RefCell::new(Vec::new()) };
     static CLICKED: RefCell<Option<Action>> = const { RefCell::new(None) };
     static FONT: RefCell<HFONT> = RefCell::new(HFONT::default());
     static MENU: RefCell<Vec<(String, Option<Command>)>> = const { RefCell::new(Vec::new()) };
@@ -112,21 +118,32 @@ extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             CLICKED.with(|c| *c.borrow_mut() = hit);
             LRESULT(0)
         }
-        WM_PAINT => unsafe {
-            let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            SetBkMode(hdc, TRANSPARENT);
-            FONT.with(|f| SelectObject(hdc, (*f.borrow()).into()));
-            PIECES.with(|p| {
-                for (r, text, color, _) in p.borrow_mut().iter_mut() {
-                    SetTextColor(hdc, *color);
-                    let mut rc = *r;
-                    DrawTextW(hdc, text, &mut rc, DT_LEFT | DT_NOPREFIX);
-                }
-            });
-            let _ = EndPaint(hwnd, &ps);
-            LRESULT(0)
-        },
+        WM_PAINT => paint(hwnd, &PIECES),
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+fn paint(hwnd: HWND, pieces: &'static std::thread::LocalKey<RefCell<Vec<Piece>>>) -> LRESULT {
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        SetBkMode(hdc, TRANSPARENT);
+        FONT.with(|f| SelectObject(hdc, (*f.borrow()).into()));
+        pieces.with(|p| {
+            for (r, text, color, _) in p.borrow_mut().iter_mut() {
+                SetTextColor(hdc, *color);
+                let mut rc = *r;
+                DrawTextW(hdc, text, &mut rc, DT_LEFT | DT_NOPREFIX);
+            }
+        });
+        let _ = EndPaint(hwnd, &ps);
+    }
+    LRESULT(0)
+}
+
+extern "system" fn notice_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => paint(hwnd, &NOTE),
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }
@@ -190,6 +207,8 @@ pub struct Overlay {
     bubble: HWND,
     edges: Vec<HWND>,
     tray: HWND,
+    /// 실행 알림(클릭이 통과한다)
+    notice: HWND,
 }
 
 impl Drop for Overlay {
@@ -214,18 +233,24 @@ impl Overlay {
         let bubble = make_window(w!("SpellAlarmBubble"), BUBBLE_BG, bubble_proc, true)?;
         let edges = (0..4).map(|_| make_window(w!("SpellAlarmEdge"), EDGE_RED, plain_proc, false)).collect::<windows::core::Result<_>>()?;
         let tray = tray_window()?;
+        let notice = make_window(w!("SpellAlarmNotice"), BUBBLE_BG, notice_proc, false)?;
+        // 탐색기의 exe 아이콘과 같은 그림(작은 아이콘 크기로)
+        let icon = unsafe {
+            let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+            LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(ICON_ID as *const u16), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR)?
+        };
         let data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: tray,
             uID: TRAY_ID,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: WM_TRAY,
-            hIcon: unsafe { LoadIconW(None, IDI_APPLICATION)? },
+            hIcon: HICON(icon.0),
             ..Default::default()
         };
         unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok()? };
         ICON.with(|i| *i.borrow_mut() = Some(data));
-        Ok(Self { bubble, edges, tray })
+        Ok(Self { bubble, edges, tray, notice })
     }
 
     /// 메뉴 글을 바꾸고, 아이콘에 마우스를 올리면 보이는 글(첫 줄 상태)을 맞춘다. warn 이면 앞에 `!`.
@@ -310,6 +335,33 @@ impl Overlay {
                 ];
                 self.edges.iter().zip(rects).for_each(|(&h, r)| put(h, r));
             }
+        }
+    }
+
+    /// 실행 알림: 알림 영역 근처(작업 영역 오른쪽 아래)에 줄들을 띄운다.
+    pub fn notice(&self, lines: &[String]) {
+        let rows: Vec<_> = lines.iter().map(|l| Self::measure(l)).collect();
+        let row_h = rows.iter().map(|(_, _, h)| *h).max().unwrap_or(0);
+        let w = rows.iter().map(|(_, w, _)| *w).max().unwrap_or(0) + 2 * PAD;
+        let n = rows.len() as i32;
+        let h = 2 * PAD + n * row_h + (n - 1).max(0) * ROW_GAP;
+        let pieces = rows
+            .into_iter()
+            .enumerate()
+            .map(|(k, (text, tw, _))| {
+                let y = PAD + k as i32 * (row_h + ROW_GAP);
+                (RECT { left: PAD, top: y, right: PAD + tw, bottom: y + row_h }, text, if k == 0 { TEXT_WHITE } else { CLOSE_GRAY }, None)
+            })
+            .collect();
+        NOTE.with(|p| *p.borrow_mut() = pieces);
+        let s = monitor(0, 0, true);
+        let (x, y) = (s.x + s.w - (w + NOTICE_GAP) as f64, s.y + s.h - (h + NOTICE_GAP) as f64);
+        put(self.notice, Rect { x, y, w: w as f64, h: h as f64 });
+    }
+
+    pub fn hide_notice(&self) {
+        unsafe {
+            let _ = ShowWindow(self.notice, SW_HIDE);
         }
     }
 
