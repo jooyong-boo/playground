@@ -167,6 +167,7 @@ impl Overlay {
         if warn != t.warn.get() || t.menu.borrow().is_empty() {
             t.warn.set(warn);
             if let Some(button) = t.item.button(self.mtm) {
+                button.setToolTip(Some(&NSString::from_str("맞춤법 경고"))); // 그림만 있어서 이름을 붙여 둔다(VoiceOver·마우스 올림)
                 match &t.icons {
                     Some((icon, warn_icon)) => button.setImage(Some(if warn { warn_icon } else { icon })),
                     None => button.setTitle(&NSString::from_str(if warn { "맞춤 !" } else { ICON })),

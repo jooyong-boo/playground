@@ -27,6 +27,11 @@
 - 알려진 한계: curl 을 띄운 직후·해시 확인·tar 푸는 중에 [종료] 하면 curl·tar 를 놓칠 수 있다. 기록 실패 글은 history.tsv 가 다시 써질 때(다음 알림)까지 남는다.
 - 앞선 지적(그대로): 늦게 반영하는 앱에서 두 번 바뀜, 선택 확인 안 함, 커서 기준 OS 별 차이, [적용] 실패해도 줄이 빠짐, 칸 키가 느슨함 (아래 5번 참고)
 
+### 2-1. 앱 아이콘·실행 알림 (2026-12-07, `.harness/tasks/spell-alarm-icon.md`, 브랜치 feat/spell-alarm-icon)
+- 아이콘은 `scripts/make_icons.sh`(그림은 make_icons.swift) 하나로 `assets/` 의 icns·메뉴 막대 템플릿 png(보통·경고)·ico·icon.res 를 만든다. 그림을 바꾸면 다시 돌려 커밋한다. Windows 는 build.rs 가 icon.res 를 exe 에 링크하고, 트레이는 그 1번 아이콘을 읽는다(못 읽으면 기본 아이콘).
+- 실행 알림: 실행 직후(상태 글을 따라 바뀜)·시작 끝·시작 실패 때 아이콘 근처에 5초. 규칙은 `spell-core notice launch|ready|failed`.
+- 알려진 한계: 모델 불러오기(`Checker::load`) 동안은 화면 처리가 멈춰 실행 알림이 그만큼 더 오래 보인다(이 맥에서 약 1초). Windows 알림 자리는 주 모니터 작업 영역 오른쪽 아래 고정(작업 표시줄을 위·옆으로 옮기면 알림 영역과 떨어짐). 아이콘 바이트 비교 테스트는 macOS·글꼴이 바뀌면 다시 만들어야 할 수 있다.
+
 ### 3. 배포 마무리
 - 서드파티 고지문(et5·Kiwi·onnxruntime) 동봉 — rust-core T-01
 - 서명·공증 (지금은 임시 서명이라 다시 빌드하면 손쉬운 사용 권한을 다시 켜야 할 수 있음)

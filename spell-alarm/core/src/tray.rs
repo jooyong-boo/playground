@@ -92,7 +92,10 @@ pub fn notice_lines(n: Notice) -> Vec<String> {
     match n {
         Notice::Launch(s) => vec!["맞춤법 경고를 켰어요".into(), status_text(s)],
         Notice::Ready(true) => vec!["감시를 시작했어요".into(), "입력 칸에서 틀린 문장을 치면 그 아래에 고칠 말을 알려 드려요".into()],
-        Notice::Ready(false) => vec!["준비가 끝났어요 (감시 꺼짐)".into(), "메뉴 막대 아이콘에서 [감시 켜기] 를 누르면 시작해요".into()],
+        Notice::Ready(false) => {
+            let place = if cfg!(windows) { "알림 영역" } else { "메뉴 막대" };
+            vec!["준비가 끝났어요 (감시 꺼짐)".into(), format!("{place} 아이콘에서 [감시 켜기] 를 누르면 시작해요")]
+        }
         Notice::Failed(s) => vec!["맞춤법 경고를 시작하지 못했어요".into(), status_text(s)],
     }
 }

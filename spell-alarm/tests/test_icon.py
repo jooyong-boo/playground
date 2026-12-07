@@ -17,8 +17,8 @@ def _png_size(data):
     return struct.unpack(">II", data[16:24])
 
 
-def _resource_types(exe):
-    """PE 리소스 디렉터리 맨 위의 형식 번호들."""
+def _resources(exe):
+    """PE 리소스 디렉터리: {형식 번호: {이름 번호}}."""
     pe = struct.unpack_from("<I", exe, 0x3C)[0]
     opt = pe + 24
     rva = struct.unpack_from("<I", exe, opt + 112 + 2 * 8)[0]  # PE32+ 데이터 디렉터리 2 = 리소스
@@ -27,10 +27,15 @@ def _resource_types(exe):
     for i in range(n_sec):
         vsize, vaddr, _, raw = struct.unpack_from("<IIII", exe, sec + i * 40 + 8)
         if vaddr <= rva < vaddr + vsize:
-            off = raw + rva - vaddr
-            named, ids = struct.unpack_from("<HH", exe, off + 12)
-            return {struct.unpack_from("<I", exe, off + 16 + 8 * k)[0] for k in range(named, named + ids)}
-    return set()
+            root = raw + rva - vaddr
+
+            def entries(off):  # (번호, 하위 디렉터리 위치)
+                named, ids = struct.unpack_from("<HH", exe, off + 12)
+                pairs = (struct.unpack_from("<II", exe, off + 16 + 8 * k) for k in range(named, named + ids))
+                return {i: root + (to & 0x7FFFFFFF) for i, to in pairs}
+
+            return {t: set(entries(sub)) for t, sub in entries(root).items()}
+    return {}
 
 
 def test_icons_from_one_script_and_packaged(tmp_path):
@@ -53,10 +58,11 @@ def test_icons_from_one_script_and_packaged(tmp_path):
     assert info["CFBundleIconFile"] == "AppIcon"
     with zipfile.ZipFile(WIN_ZIP) as z:
         exe = z.read("spell-alarm/spell-alarm.exe")
-    assert {RT_ICON, RT_GROUP_ICON} <= _resource_types(exe)
-    # 트레이 아이콘도 exe 안의 같은 아이콘을 쓴다(기본 IDI_APPLICATION 아님)
-    win = (ROOT / "core" / "src" / "overlay_win.rs").read_text(encoding="utf-8")
-    assert "IDI_APPLICATION" not in win
+    res = _resources(exe)
+    assert len(res.get(RT_ICON, ())) == 5
+    # 탐색기는 첫 아이콘 묶음을, 트레이는 같은 묶음 1번(ICON_ID)을 읽는다
+    assert res.get(RT_GROUP_ICON) == {1}
+    assert "ICON_ID: usize = 1;" in (ROOT / "core" / "src" / "overlay_win.rs").read_text(encoding="utf-8")
 
 
 def _notice(*args):

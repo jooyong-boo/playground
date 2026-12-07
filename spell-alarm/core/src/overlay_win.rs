@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
     RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
     WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_GRAYED,
+    WS_EX_TRANSPARENT, WS_POPUP, AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, SetForegroundWindow, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXSMICON, SM_CYSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP,
     PostMessageW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_NULL, WS_OVERLAPPED,
 };
@@ -234,10 +234,14 @@ impl Overlay {
         let edges = (0..4).map(|_| make_window(w!("SpellAlarmEdge"), EDGE_RED, plain_proc, false)).collect::<windows::core::Result<_>>()?;
         let tray = tray_window()?;
         let notice = make_window(w!("SpellAlarmNotice"), BUBBLE_BG, notice_proc, false)?;
-        // 탐색기의 exe 아이콘과 같은 그림(작은 아이콘 크기로)
+        // 탐색기의 exe 아이콘과 같은 그림(작은 아이콘 크기로). 못 읽으면 시스템 기본 아이콘으로라도 띄운다
         let icon = unsafe {
             let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-            LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(ICON_ID as *const u16), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR)?
+            let own = LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(ICON_ID as *const u16), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+            match own {
+                Ok(h) => HICON(h.0),
+                Err(_) => LoadIconW(None, IDI_APPLICATION)?,
+            }
         };
         let data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -245,7 +249,7 @@ impl Overlay {
             uID: TRAY_ID,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: WM_TRAY,
-            hIcon: HICON(icon.0),
+            hIcon: icon,
             ..Default::default()
         };
         unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok()? };
