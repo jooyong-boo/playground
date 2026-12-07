@@ -48,9 +48,9 @@ class Engine:
             return self._suggest(line)
 
     def _suggest(self, line: str) -> list[tuple[str, str]]:
-        if self.proc is None or self.proc.poll() is not None:
-            self._start()
         try:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()  # 실행 파일이 없거나(빌드 중) 권한이 없으면 OSError
             self.proc.stdin.write(line + "\n")
             self.proc.stdin.flush()
             reply = self.out.get(timeout=self.timeout)
