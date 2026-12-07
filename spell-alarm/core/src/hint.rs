@@ -144,6 +144,35 @@ pub enum Action {
     Menu(crate::tray::Command),
 }
 
+/// 작업 표시줄이 붙은 화면 쪽
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edge {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+/// 실행 알림을 작업 영역 가장자리에서 띄우는 거리
+pub const NOTICE_GAP: f64 = 12.0;
+
+/// Windows 실행 알림 자리(왼쪽 위). 아이콘이 보이면 그 아이콘 옆 작업 영역 안쪽 가장자리에,
+/// 모르면(숨은 아이콘 칸) 작업 표시줄 쪽 알림 영역 모서리에. 작업 영역 밖으로 넘치지 않는다.
+pub fn notice_place(icon: Option<Rect>, work: Rect, edge: Edge, w: f64, h: f64) -> (f64, f64) {
+    let (left, top) = (work.x + NOTICE_GAP, work.y + NOTICE_GAP);
+    let (right, bottom) = (work.x + work.w - w - NOTICE_GAP, work.y + work.h - h - NOTICE_GAP);
+    let (x, y) = match (edge, icon) {
+        (Edge::Bottom, Some(r)) => (r.x + r.w / 2.0 - w / 2.0, bottom),
+        (Edge::Top, Some(r)) => (r.x + r.w / 2.0 - w / 2.0, top),
+        (Edge::Left, Some(r)) => (left, r.y + r.h / 2.0 - h / 2.0),
+        (Edge::Right, Some(r)) => (right, r.y + r.h / 2.0 - h / 2.0),
+        (Edge::Bottom | Edge::Right, None) => (right, bottom),
+        (Edge::Top, None) => (right, top),
+        (Edge::Left, None) => (left, bottom),
+    };
+    (x.clamp(left, right.max(left)), y.clamp(top, bottom.max(top)))
+}
+
 /// 말풍선 왼쪽 위 좌표. None 이면 화면 테두리로 알린다.
 pub fn place(word: Option<Rect>, field: Option<Rect>, screen: Rect, bw: f64, bh: f64) -> Option<(f64, f64)> {
     let anchor = word.or(field)?;

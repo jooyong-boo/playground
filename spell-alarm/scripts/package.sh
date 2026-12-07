@@ -44,7 +44,8 @@ pack() { # $1 zip 이름
 # macOS: Dock 아이콘 없이 메뉴 막대에만 뜨는 앱 묶음(LSUIElement). 라이브러리는 실행 파일 옆(@executable_path)에 둔다
 rm -rf "$STAGE" && mkdir -p "$STAGE/spell-alarm"
 APP="$STAGE/spell-alarm/spell-alarm.app/Contents"
-mkdir -p "$APP/MacOS"
+mkdir -p "$APP/MacOS" "$APP/Resources"
+cp "$ROOT/assets/AppIcon.icns" "$APP/Resources/"   # 아이콘은 scripts/make_icons.sh 로 만든다
 cp "$CARGO_TARGET_DIR/release/spell-core" "$APP/MacOS/spell-alarm"
 cp -L "$ROOT/vendor/kiwi/mac_arm64/lib/libkiwi.0.dylib" "$APP/MacOS/"
 cat > "$APP/Info.plist" <<'PLIST'
@@ -55,6 +56,7 @@ cat > "$APP/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>spell-alarm</string>
   <key>CFBundleDisplayName</key><string>spell-alarm</string>
   <key>CFBundleExecutable</key><string>spell-alarm</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>local.spell-alarm</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -67,7 +69,8 @@ PLIST
 # 개발용 절대 경로 rpath 를 빼고 @executable_path 만 남긴다. 고치면 서명이 깨지므로 임시 서명을 다시 한다
 install_name_tool -delete_rpath "$ROOT/core/../vendor/kiwi/mac_arm64/lib" "$APP/MacOS/spell-alarm"
 codesign -s - -f "$APP/MacOS/libkiwi.0.dylib" 2>/dev/null
-codesign -s - -f "$STAGE/spell-alarm/spell-alarm.app" 2>/dev/null
+# 손쉬운 사용 허용은 지정 요구 사항에 묶인다. 임시 서명 기본값(cdhash)은 빌드마다 바뀌어 허용이 풀리므로 번들 ID 로 묶는다
+codesign -s - -f -r='designated => identifier "local.spell-alarm"' "$STAGE/spell-alarm/spell-alarm.app" 2>/dev/null
 readme > "$STAGE/spell-alarm/README.txt"
 pack spell-alarm-macos-arm64.zip
 

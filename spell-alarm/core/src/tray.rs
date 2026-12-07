@@ -75,6 +75,31 @@ impl State {
     }
 }
 
+/// 실행 알림 말풍선이 떠 있는 시간
+pub const NOTICE_MS: u64 = 5000;
+
+/// 실행 알림 말풍선 글.
+pub enum Notice<'a> {
+    /// 실행 직후: 지금 상태(내려받기·불러오기·권한)와 함께
+    Launch(&'a Status),
+    /// 시작 끝. 감시가 켜져 있는지
+    Ready(bool),
+    /// 시작 실패
+    Failed(&'a Status),
+}
+
+pub fn notice_lines(n: Notice) -> Vec<String> {
+    match n {
+        Notice::Launch(s) => vec!["맞춤법 경고를 켰어요".into(), status_text(s)],
+        Notice::Ready(true) => vec!["감시를 시작했어요".into(), "입력 칸에서 틀린 문장을 치면 그 아래에 고칠 말을 알려 드려요".into()],
+        Notice::Ready(false) => {
+            let place = if cfg!(windows) { "알림 영역" } else { "메뉴 막대" };
+            vec!["준비가 끝났어요 (감시 꺼짐)".into(), format!("{place} 아이콘에서 [감시 켜기] 를 누르면 시작해요")]
+        }
+        Notice::Failed(s) => vec!["맞춤법 경고를 시작하지 못했어요".into(), status_text(s)],
+    }
+}
+
 pub fn status_text(s: &Status) -> String {
     match s {
         Status::Loading => "모델을 불러오는 중…".into(),

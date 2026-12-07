@@ -27,6 +27,16 @@
 - 알려진 한계: curl 을 띄운 직후·해시 확인·tar 푸는 중에 [종료] 하면 curl·tar 를 놓칠 수 있다. 기록 실패 글은 history.tsv 가 다시 써질 때(다음 알림)까지 남는다.
 - 앞선 지적(그대로): 늦게 반영하는 앱에서 두 번 바뀜, 선택 확인 안 함, 커서 기준 OS 별 차이, [적용] 실패해도 줄이 빠짐, 칸 키가 느슨함 (아래 5번 참고)
 
+### 2-1. 앱 아이콘·실행 알림 (2026-12-07, `.harness/tasks/spell-alarm-icon.md`, 브랜치 feat/spell-alarm-icon)
+- 아이콘은 `scripts/make_icons.sh`(그림은 make_icons.swift) 하나로 `assets/` 의 icns·메뉴 막대 템플릿 png(보통·경고)·ico·icon.res 를 만든다. 그림을 바꾸면 다시 돌려 커밋한다. Windows 는 build.rs 가 icon.res 를 exe 에 링크하고, 트레이는 그 1번 아이콘을 읽는다(못 읽으면 기본 아이콘).
+- 실행 알림: 실행 직후(상태 글을 따라 바뀜)·시작 끝·시작 실패 때 아이콘 근처에 5초. 규칙은 `spell-core notice launch|ready|failed`.
+- 수동 확인(2026-12-07, 에이전트가 조작, 체크는 사용자 몫):
+  - T-03 macOS: 메뉴 막대(LG 모니터, 자동 숨김)에 `가` 아이콘(권한 대기라 경고 점), Finder 앱 아이콘 같은 그림, 실행 직후 아이콘 아래 `맞춤법 경고를 켰어요 / 손쉬운 사용 권한이 필요합니다…` 말풍선이 5초 뒤 사라짐. 다크 모드에서만 봄(아이콘은 템플릿이라 라이트는 시스템이 칠함). 새 빌드는 임시 서명이 바뀌어 손쉬운 사용 권한을 다시 켜야 한다.
+  - T-04 Windows VM(`Downloads\t08`): 탐색기 큰 아이콘·알림 영역(숨은 아이콘 칸) 모두 `가` 아이콘, 툴팁 `맞춤법 경고: 모델 내려받는 중 (3/4)`→`감시 중`. 실행 직후 오른쪽 아래 `맞춤법 경고를 켰어요 / 모델 내려받는 중 (1/4)` 가 5초 뒤 사라짐. 모델이 있을 때 다시 켜면 `모델을 불러오는 중…` → `감시를 시작했어요 / 입력 칸에서…` 로 바뀌고 사라짐.
+  - T-05·T-06(2026-12-07): Windows 알림 자리를 `Shell_NotifyIconGetRect`(아이콘 자리)·`SHAppBarMessage`(작업 표시줄 방향)로 정함(`hint::notice_place`, `spell-core notice-place`). VM 에서 아이콘을 숨은 칸에 두면 Windows 가 숨은 아이콘 칸 버튼(`^`) 자리를 돌려줘 그 바로 위에, 작업 표시줄에 꺼내 두면(`IsPromoted=1`) `가` 아이콘 바로 위 가운데에 `켰어요`→`감시를 시작했어요` 가 떴다가 사라짐. 꺼내 둔 `가` 아이콘을 VM 안 마우스로 오른쪽 클릭하면 메뉴(감시 중·감시 끄기·오늘 점수·공부 노트 열기·기록 폴더 열기·종료)가 아이콘 위에 열리고 Esc 로 닫힘. 올려 두면 `맞춤법 경고: 감시 중` 도움말도 뜸. 앞선 시도에서 반응이 없고 입력 줄에 `어` 가 생긴 것은 확인 중 사용자가 맥 마우스·키보드를 함께 움직인 탓.
+  - VM 조작 메모: `screencapture -o -l <창>` 은 Fusion 도구 막대까지 찍혀 1122pt 높이, 맨 위가 CG y=-5 다(창 범위 1084pt 로 계산하면 세로가 틀어진다). VM 이 빠른 키 입력의 앞 글자를 놓치므로 입력 전 Esc·0.5초 쉬고 키 간격 22ms.
+- 알려진 한계: 모델 불러오기(`Checker::load`) 동안은 화면 처리가 멈춰 실행 알림이 그만큼 더 오래 보인다(이 맥에서 약 1초). Windows 알림 자리는 주 모니터 작업 영역 오른쪽 아래 고정(작업 표시줄을 위·옆으로 옮기면 알림 영역과 떨어짐). 아이콘 바이트 비교 테스트는 macOS·글꼴이 바뀌면 다시 만들어야 할 수 있다.
+
 ### 3. 배포 마무리
 - 서드파티 고지문(et5·Kiwi·onnxruntime) 동봉 — rust-core T-01
 - 서명·공증 (지금은 임시 서명이라 다시 빌드하면 손쉬운 사용 권한을 다시 켜야 할 수 있음)
@@ -74,8 +84,8 @@
 - `spell-core`(배포 이름 `spell-alarm`)를 인자 없이 실행하면 모델 확인·내려받기 → (macOS) 손쉬운 사용 권한 안내 → 200ms 마다 입력 칸을 읽어 800ms 동안 그대로면 새 문장만 판정 → 오류면 말풍선(2단계-3에서 창 흔들기 대체, history 작업에서 경고음 제거).
 - 모델: `core/models.tsv` — et5 세 파일은 HF `hueyjeong/et5-typos-corrector-onnx-q8` 리비전 7f6bbb3 고정, Kiwi 는 GitHub 릴리스 `kiwi_model_v0.25.0_base.tgz`(kiwipiepy_model 0.25.1 과 100문장 Kiwi 판정 같음). 저장 위치: macOS `~/Library/Application Support/spell-alarm/models`, Windows `%LOCALAPPDATA%\spell-alarm\models`. 받기는 OS 의 curl·tar 를 쓴다.
 - 배포 묶음: `sh scripts/package.sh` → `dist/` (모델 없음, 서명·공증 안 함 — macOS 는 임시 서명만)
-  - `spell-alarm-macos-arm64.zip` 15.7 MB (spell-alarm.app — Info.plist·MacOS/spell-alarm·MacOS/libkiwi.0.dylib, README.txt)
-  - `spell-alarm-windows-x64.zip` 20.7 MB (spell-alarm.exe 창 없는 GUI 실행 파일, kiwi.dll, DirectML.dll, README.txt)
+  - `spell-alarm-macos-arm64.zip` 15.8 MB (spell-alarm.app — Info.plist·MacOS/spell-alarm·MacOS/libkiwi.0.dylib·Resources/AppIcon.icns, README.txt)
+  - `spell-alarm-windows-x64.zip` 20.7 MB (spell-alarm.exe 창 없는 GUI 실행 파일·아이콘 리소스, kiwi.dll, DirectML.dll, README.txt)
 - 알려진 한계: 입력 칸 구분은 앱+역할 기준이라 같은 앱의 두 칸을 오가면 한 칸으로 본다(글이 바뀌니 판정은 다시 대기). 치다가 단어 중간에서 0.8초 멈추면 덜 친 문장(예: "고마")을 판정해 오탐이 날 수 있다 — T-07 실사용에서 확인.
 - 배포 전 남은 것: 서드파티 고지문(Apache-2.0·MIT) 동봉, 서명·공증, 라이선스 확인(docs/LICENSES.md).
 
