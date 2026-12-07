@@ -67,8 +67,8 @@ def hunspell_check(text: str) -> bool:
 class Et5:
     """et5 교정 모델. 인코더 1회 + 디코더 그리디 반복 (원본 카드는 빔 5, 속도 때문에 그리디)."""
 
-    def __init__(self):
-        root = glob(MODEL_GLOB)[0]
+    def __init__(self, root: str | None = None):
+        root = root or glob(MODEL_GLOB)[0]
         self.tokenizer = Tokenizer.from_file(f"{root}/tokenizer.json")
         self.encoder = ort.InferenceSession(f"{root}/onnx/encoder_model_quantized.onnx")
         # ponytail: 과거 키·값 캐시 없는 디코더라 토큰마다 전체를 다시 계산. 느리면 decoder_with_past 로 바꾼다

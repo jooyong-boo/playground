@@ -152,7 +152,8 @@ fn start(shell: &mut Shell) -> Res<Option<Engine>> {
     }
     shell.set(Status::Loading);
     shell.pump(Duration::from_millis(50)); // 메뉴 막대 글을 그리게 한 번 돌린다
-    let checker = Checker::load(&dir.join("et5").to_string_lossy(), &dir.join("kiwi").to_string_lossy())?;
+    let et5 = et5_dir(&dir, std::env::var_os(ET5_ENV));
+    let checker = Checker::load(&et5.to_string_lossy(), &dir.join("kiwi").to_string_lossy())?;
     let engine = Engine {
         checker,
         #[cfg(windows)]
@@ -255,5 +256,24 @@ fn watch(shell: &mut Shell, engine: Engine) -> Res<()> {
             (Some(_), None) => shell.ui.hide(),
             (None, _) => {}
         }
+    }
+}
+
+/// 교정 모델 폴더 이름을 고르는 환경 변수(예: `SPELL_ET5=et5-ft` 면 다시 학습한 모델). 없으면 받은 그대로의 et5
+const ET5_ENV: &str = "SPELL_ET5";
+
+fn et5_dir(models: &Path, choice: Option<std::ffi::OsString>) -> PathBuf {
+    models.join(choice.unwrap_or_else(|| "et5".into()))
+}
+
+#[cfg(test)]
+mod et5_dir_tests {
+    use super::*;
+
+    #[test]
+    fn et5_dir_follows_setting() {
+        let m = Path::new("/m");
+        assert_eq!(et5_dir(m, None), m.join("et5"));
+        assert_eq!(et5_dir(m, Some("et5-ft".into())), m.join("et5-ft"));
     }
 }
