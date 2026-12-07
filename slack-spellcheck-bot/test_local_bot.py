@@ -10,16 +10,19 @@ EVENT = {"type": "message", "channel": "C1", "ts": "111.222", "user": "U1", "tex
 
 
 class FakeSlack:
-    def __init__(self, thread=None):
+    """보낸 답글을 기억하고, conversations_replies 로 ts 이후 메시지를 돌려준다."""
+    def __init__(self):
         self.posts = []
-        self.thread = thread or []
 
     def chat_postMessage(self, **kwargs):
-        self.posts.append(kwargs)
-        return {"ts": "999.000"}
+        ts = f"9{len(self.posts):02d}.000"
+        self.posts.append({**kwargs, "ts": ts})
+        return {"ts": ts}
 
-    def conversations_replies(self, **kwargs):
-        return {"messages": self.thread}
+    def conversations_replies(self, channel, ts, oldest, inclusive, include_all_metadata, limit, cursor=None):
+        assert include_all_metadata and inclusive
+        later = [{"ts": p["ts"], "text": p["text"], "metadata": p["metadata"]} for p in self.posts if p["ts"] >= oldest]
+        return {"messages": [{"ts": "100.000", "text": "스레드 부모"}] + later}
 
 
 @pytest.fixture
@@ -36,8 +39,8 @@ def lines_seen(engine):
     return engine.seen.read_text(encoding="utf-8").splitlines() if engine.seen.exists() else []
 
 
-def run(event, engine, history=None):
-    slack = FakeSlack()
+def run(event, engine, history=None, slack=None):
+    slack = slack or FakeSlack()
     local_bot.handle_message(event, slack, engine, history)
     return slack
 
@@ -138,16 +141,17 @@ def test_reply_recorded_in_history(engine, tmp_path):
 
 def test_x_reaction_marks_false_alarm(engine, tmp_path):
     """[task:slack-local-spellcheck:T-10] 봇 답글에 ❌(:x:) 반응이 달리면 그 메시지 기록 줄 반응 칸이 오탐이 된다."""
-    history = tmp_path / "slack-history.tsv"
-    run(EVENT, engine, history)
-    run({**EVENT, "ts": "333.000", "text": "내일 회의 됬다"}, engine, history)
-    thread = [{"ts": "111.222", "text": EVENT["text"]}, {"ts": "999.000", "text": "✏️ 맞춤법 확인", "user": "UBOT"}]
-    reaction = {"reaction": "x", "item_user": "UBOT", "item": {"type": "message", "channel": "C1", "ts": "999.000"}}
+    history, slack = tmp_path / "slack-history.tsv", FakeSlack()
+    run({**EVENT, "ts": "100.000"}, engine, history, slack)  # 스레드 부모(답글 900)
+    run({**EVENT, "ts": "101.000", "thread_ts": "100.000", "text": "내일 회의 됬다"}, engine, history, slack)  # 스레드 안(답글 901)
+    reaction = {"reaction": "x", "item_user": "UBOT", "item": {"type": "message", "channel": "C1", "ts": "901.000"}}
     for other in [{**reaction, "reaction": "thumbsup"}, {**reaction, "item_user": "U1"}]:
-        local_bot.handle_reaction(other, FakeSlack(thread), history, "UBOT")
+        local_bot.handle_reaction(other, slack, history, "UBOT")
     assert [r[4] for r in rows(history)] == ["", ""]
-    local_bot.handle_reaction(reaction, FakeSlack(thread), history, "UBOT")
-    assert [r[4] for r in rows(history)] == ["오탐", ""]
+    local_bot.handle_reaction(reaction, slack, history, "UBOT")
+    assert [r[4] for r in rows(history)] == ["", "오탐"]  # 스레드 부모가 아니라 그 답글이 지적한 메시지
+    local_bot.handle_reaction({**reaction, "item": {**reaction["item"], "ts": "900.000"}}, slack, history, "UBOT")
+    assert [r[4] for r in rows(history)] == ["오탐", "오탐"]
 
 
 def test_false_alarm_pairs_suppressed(engine, tmp_path):

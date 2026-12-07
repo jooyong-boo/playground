@@ -26,6 +26,7 @@ HISTORY_ROWS = 1000
 HISTORY_COLS = 5  # 시각 · 앱 · 문장 · 틀린말→고친말( / 로 이음) · 반응(오탐|빈칸)
 FALSE_ALARM = "오탐"
 FALSE_ALARM_EMOJI = "x"
+REPLY_EVENT = "spellcheck_reply"
 # 앱이 대신 보낸 메시지에 슬랙이 붙이는 출처 줄
 ATTRIBUTION = re.compile(r"^[ \t]*\*?(?:다음을 사용하여 보냄|Sent using)\*?[ \t]*<@[^>]+>[ \t]*$", re.MULTILINE)
 
@@ -101,7 +102,7 @@ def _clean(s: str) -> str:
 
 def read_history(path: Path) -> list[list[str]]:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
     return [(l.split("\t") + [""] * HISTORY_COLS)[:HISTORY_COLS] for l in lines]
@@ -109,7 +110,9 @@ def read_history(path: Path) -> list[list[str]]:
 
 def write_history(path: Path, rows: list[list[str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join("\t".join(r) + "\n" for r in rows[-HISTORY_ROWS:]), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")  # 다 쓴 뒤 바꿔치기: 읽는 쪽이 반쯤 쓴 파일을 보지 않게
+    tmp.write_text("".join("\t".join(r) + "\n" for r in rows[-HISTORY_ROWS:]), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def record(path: Path, sentence: str, fixes: list[tuple[str, str]]) -> None:
@@ -125,7 +128,9 @@ def record(path: Path, sentence: str, fixes: list[tuple[str, str]]) -> None:
 
 def false_alarms(path: Path) -> set[tuple[str, str]]:
     """오탐으로 표시된 (틀린 말, 고친 말) 짝."""
-    return {tuple(p.split("→", 1)) for r in read_history(path) if r[4] == FALSE_ALARM for p in r[3].split(" / ") if "→" in p}
+    with history_lock:
+        rows = read_history(path)
+    return {tuple(p.split("→", 1)) for r in rows if r[4] == FALSE_ALARM for p in r[3].split(" / ") if "→" in p}
 
 
 def mark_false_alarm(path: Path, sentence: str) -> None:
@@ -162,28 +167,46 @@ def handle_message(event: dict, slack, engine: Engine, history: Path | None = No
     fixes = [f for f in dict.fromkeys(found) if f not in hidden]  # 같은 지적은 한 번만, 오탐 짝은 빼고
     if not fixes:
         return
+    sentence = " ".join(lines)
     slack.chat_postMessage(
         channel=event["channel"],
         thread_ts=event.get("thread_ts") or event["ts"],
         text=format_reply(fixes),
+        # ❌ 반응 때 어느 기록 줄인지 찾으려고 판정한 문장을 답글에 실어 둔다(원래 메시지가 스레드 안이거나 편집돼도 맞게)
+        metadata={"event_type": REPLY_EVENT, "event_payload": {"sentence": sentence}},
     )
     if history:
-        record(history, " ".join(lines), fixes)
+        record(history, sentence, fixes)
+
+
+def find_message(slack, channel: str, ts: str) -> dict | None:
+    """스레드 안 메시지(봇 답글)를 메타데이터와 함께 읽는다."""
+    cursor = None
+    while True:
+        page = slack.conversations_replies(channel=channel, ts=ts, oldest=ts, inclusive=True,
+                                          include_all_metadata=True, limit=100, cursor=cursor)
+        found = next((m for m in page["messages"] if m.get("ts") == ts), None)
+        cursor = (page.get("response_metadata") or {}).get("next_cursor")
+        if found or not cursor:
+            return found
 
 
 def handle_reaction(event: dict, slack, history: Path, bot_user: str) -> None:
-    """봇 답글에 ❌ 가 달리면 그 답글이 지적한 원래 메시지의 기록 줄을 오탐으로."""
+    """봇 답글에 ❌ 가 달리면 그 답글이 지적한 문장의 기록 줄을 오탐으로."""
     item = event.get("item") or {}
     if event.get("reaction") != FALSE_ALARM_EMOJI or event.get("item_user") != bot_user or item.get("type") != "message":
         return
     try:
-        # 스레드 안 메시지의 ts 를 주면 그 스레드를 돌려준다. 첫 메시지가 원래 메시지
-        thread = slack.conversations_replies(channel=item["channel"], ts=item["ts"], limit=1)["messages"]
+        reply = find_message(slack, item["channel"], item["ts"])
     except SlackApiError:
-        log.exception("오탐 표시: 원래 메시지를 못 읽음")
+        log.exception("오탐 표시: 봇 답글을 못 읽음")
         return
-    if thread:
-        mark_false_alarm(history, " ".join(message_lines(without_attribution(thread[0].get("text")))))
+    meta = (reply or {}).get("metadata") or {}
+    sentence = (meta.get("event_payload") or {}).get("sentence") if meta.get("event_type") == REPLY_EVENT else None
+    if sentence is None:
+        log.warning("오탐 표시: 판정 문장이 실린 봇 답글이 아님")
+        return
+    mark_false_alarm(history, sentence)
 
 
 def main() -> None:

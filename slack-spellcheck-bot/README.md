@@ -22,10 +22,10 @@ features:
     always_online: true
 oauth_config:
   scopes:
-    bot: [channels:history, groups:history, chat:write]
+    bot: [channels:history, groups:history, chat:write, reactions:read]
 settings:
   event_subscriptions:
-    bot_events: [message.channels, message.groups]
+    bot_events: [message.channels, message.groups, reaction_added]
   socket_mode_enabled: true
 ```
 
@@ -94,8 +94,8 @@ set -a; source .env; set +a                         # SLACK_BOT_TOKEN·SLACK_APP
 
 경로가 다르면 `SPELL_CORE`(실행 파일)·`SPELL_MODELS`(et5·kiwi 가 든 폴더)·`SPELL_HISTORY`(기록 파일)로 지정한다.
 
-**기록·오탐**: 답글을 단 메시지는 `~/Library/Application Support/spell-alarm/slack-history.tsv` 에 한 줄 남는다(spell-alarm `history.tsv` 와 같은 형식, 앱 칸 `slack`, 최근 1000줄, 맥 밖으로 보내지 않음). 봇 답글에 ❌(`:x:`) 반응을 달면 그 줄이 `오탐` 이 되고, 오탐인 `틀린 말→고친 말` 짝은 다음부터 답글에서 빠진다. 다시 판정해 보려면 `spell-core history-eval <slack-history.tsv> --et5 … --kiwi …`.
-반응을 받으려면 슬랙 앱에 권한 `reactions:read`·이벤트 `reaction_added` 를 더하고 다시 설치한다(아래 YAML 기준 `bot: [channels:history, groups:history, chat:write, reactions:read]`, `bot_events: [..., reaction_added]`).
+**기록·오탐**: 답글을 단 메시지는 `~/Library/Application Support/spell-alarm/slack-history.tsv` 에 한 줄 남는다(spell-alarm `history.tsv` 와 같은 형식, 앱 칸 `slack`, 최근 1000줄, 맥 밖으로 보내지 않음). 봇 답글에 ❌(`:x:`) 반응을 달면 그 줄이 `오탐` 이 되고, 오탐인 `틀린 말→고친 말` 짝은 다음부터 답글에서 빠진다. 다시 판정해 보려면 `spell-core history-eval <slack-history.tsv> --et5 … --kiwi …` (결과 `history-eval.tsv` 는 같은 폴더에 써서 앱 쪽 결과를 덮는다).
+반응을 받으려면 슬랙 앱에 권한 `reactions:read`·이벤트 `reaction_added` 가 있어야 한다(위 1절 YAML 에 들어 있음). 예전에 만든 앱이면 둘을 더하고 다시 설치한다.
 슬랙이 앱 대신 보낸 메시지 끝에 붙이는 출처 줄(`다음을 사용하여 보냄 @앱`)은 판정하지 않는다. 첫 메시지는 모델을 불러오느라 1~2초, 그다음은 줄당 수십 ms. 엔진이 죽거나 20초 안에 답하지 않으면 그 메시지는 건너뛰고 다음 메시지 때 다시 띄운다.
 
 ## 테스트
