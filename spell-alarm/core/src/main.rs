@@ -9,6 +9,7 @@
 //!   watch --stdin --et5 <폴더> --kiwi <폴더>   가짜 입력 칸으로 감시 규칙 확인 (tests/test_watch.py)
 //!   fetch --manifest <파일> --dir <폴더>       모델 내려받기 확인
 //!   notice launch|ready|failed [--status 상태] [--off]   실행 알림 말풍선 글
+//!   notice-place --edge 방향 --work x,y,w,h --size w,h [--icon x,y,w,h]   Windows 실행 알림 자리
 //!   (인자 없음)                       앱: 모델 내려받기 → (macOS) 권한 안내 → 감시·알림
 //! 판정한 글은 알림이 난 문장만 이 컴퓨터의 history.tsv 에 남긴다(밖으로 보내지 않는다). 표준출력에는 판정·시간만.
 #[cfg(target_os = "macos")]
@@ -392,6 +393,33 @@ fn status_arg(args: &[String], on: bool) -> Res<tray::Status> {
     })
 }
 
+/// "a,b,..." 숫자 목록 인자
+fn nums_arg<const N: usize>(args: &[String], name: &str) -> Res<Option<[f64; N]>> {
+    let Some(v) = arg(args, name) else { return Ok(None) };
+    let n: Vec<f64> = v.split(',').map(str::parse).collect::<Result<_, _>>()?;
+    Ok(Some(n.try_into().map_err(|_| format!("{name} 는 숫자 {N}개"))?))
+}
+
+fn rect_arg(args: &[String], name: &str) -> Res<Option<hint::Rect>> {
+    Ok(nums_arg(args, name)?.map(|[x, y, w, h]| hint::Rect { x, y, w, h }))
+}
+
+/// Windows 실행 알림 자리: notice-place --edge left|top|right|bottom --work x,y,w,h --size w,h [--icon x,y,w,h]
+fn notice_place_cmd(args: &[String]) -> Res<()> {
+    let edge = match arg(args, "--edge").as_deref() {
+        Some("left") => hint::Edge::Left,
+        Some("top") => hint::Edge::Top,
+        Some("right") => hint::Edge::Right,
+        Some("bottom") => hint::Edge::Bottom,
+        other => return Err(format!("알 수 없는 방향: {other:?}").into()),
+    };
+    let work = rect_arg(args, "--work")?.ok_or("--work 가 필요함")?;
+    let [w, h] = nums_arg(args, "--size")?.ok_or("--size 가 필요함")?;
+    let (x, y) = hint::notice_place(rect_arg(args, "--icon")?, work, edge, w, h);
+    println!("{x}\t{y}");
+    Ok(())
+}
+
 /// 실행 알림 말풍선 글과 닫히는 시간(밀리초)
 fn notice_cmd(args: &[String]) -> Res<()> {
     let on = !args.iter().any(|a| a == "--off");
@@ -480,6 +508,7 @@ fn main() -> ExitCode {
         Some("study") if args.len() >= 3 => study_cmd(&args),
         Some("menu") if args.len() >= 4 => menu_cmd(&args),
         Some("notice") => notice_cmd(&args),
+        Some("notice-place") => notice_place_cmd(&args),
         Some("diff") => std::io::stdin().lock().lines().try_for_each(|l| {
             let l = l?;
             let (orig, fixed) = l.split_once('\t').ok_or("입력 줄 형식이 틀림 (원문\t교정문)")?;

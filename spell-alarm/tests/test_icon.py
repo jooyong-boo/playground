@@ -83,3 +83,30 @@ def test_launch_and_ready_notices():
     assert _notice("ready", "--off")[0] == "준비가 끝났어요 (감시 꺼짐)"
     failed = _notice("failed", "--status", "error:인터넷 연결 확인")
     assert failed[:2] == ["맞춤법 경고를 시작하지 못했어요", "오류: 인터넷 연결 확인"]
+
+
+def _place(edge, size=(200, 60), icon=None, work="0,0,1920,1040"):
+    args = ["notice-place", "--edge", edge, "--work", work, "--size", ",".join(map(str, size))]
+    if icon:
+        args += ["--icon", icon]
+    out = _run(args)
+    assert out.returncode == 0, out.stderr
+    return tuple(int(float(v)) for v in out.stdout.split())
+
+
+def test_windows_notice_sits_by_tray_icon():
+    """[task:spell-alarm-icon:T-05] Windows 실행 알림은 보이는 아이콘 바로 옆(작업 표시줄 반대쪽), 자리를 모르면 작업 표시줄 쪽 알림 영역 모서리, 화면 밖으로 넘치지 않음."""
+    gap = 12
+    # 아이콘이 보일 때: 작업 표시줄 방향별로 아이콘 가운데에 맞춰 작업 영역 안쪽 가장자리에
+    assert _place("bottom", icon="1500,1045,24,24") == (1500 + 12 - 100, 1040 - 60 - gap)
+    assert _place("top", icon="1500,10,24,24", work="0,40,1920,1040") == (1412, 40 + gap)
+    assert _place("left", icon="10,700,24,24", work="48,0,1872,1080") == (48 + gap, 700 + 12 - 30)
+    assert _place("right", icon="1880,700,24,24", work="0,0,1872,1080") == (1872 - 200 - gap, 682)
+    # 자리를 모르면(숨은 칸): 아래·위는 오른쪽 끝, 왼쪽은 왼쪽 아래, 오른쪽은 오른쪽 아래
+    assert _place("bottom") == (1920 - 200 - gap, 1040 - 60 - gap)
+    assert _place("top", work="0,40,1920,1040") == (1920 - 200 - gap, 40 + gap)
+    assert _place("left", work="48,0,1872,1080") == (48 + gap, 1080 - 60 - gap)
+    assert _place("right", work="0,0,1872,1080") == (1872 - 200 - gap, 1080 - 60 - gap)
+    # 화면 끝 아이콘이어도 넘치지 않는다
+    assert _place("bottom", icon="1910,1045,24,24") == (1920 - 200 - gap, 1040 - 60 - gap)
+    assert _place("left", icon="10,1070,24,24", work="48,0,1872,1080")[1] == 1080 - 60 - gap

@@ -1,7 +1,7 @@
 //! Windows 화면 표시: 포커스를 뺏지 않는(WS_EX_NOACTIVATE) 최상위 창.
 //! 말풍선은 [적용]·[✕] 을 누를 수 있고, 화면 테두리는 클릭이 통과한다(WS_EX_TRANSPARENT).
 //! 알림 영역 아이콘(Shell_NotifyIconW)과 그 메뉴도 여기서 만든다.
-use crate::hint::{self, Action, Rect};
+use crate::hint::{self, Action, Edge, Rect};
 use crate::tray::Command;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -9,11 +9,11 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, W
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CALCRECT, DT_LEFT,
     DT_NOPREFIX, DrawTextW, EndPaint, FW_BOLD, GetDC, GetMonitorInfoW, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromRect, HMONITOR, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows::Win32::UI::Shell::{ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, APPBARDATA, NOTIFYICONIDENTIFIER, SHAppBarMessage, Shell_NotifyIconGetRect, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
@@ -43,8 +43,6 @@ const TRAY_ID: u32 = 1;
 const FIRST_CMD: usize = 1;
 /// exe 에 넣은 아이콘 번호(assets/icon.res, build.rs 가 링크)
 const ICON_ID: usize = 1;
-/// 실행 알림을 작업 영역 가장자리에서 띄우는 거리
-const NOTICE_GAP: i32 = 12;
 
 /// 말풍선에 그릴 글 조각: (자리, 글, 색, 누르면 할 일)
 type Piece = (RECT, Vec<u16>, COLORREF, Option<Action>);
@@ -187,13 +185,37 @@ fn tray_window() -> windows::core::Result<HWND> {
 }
 
 fn monitor(x: i32, y: i32, primary: bool) -> Rect {
+    let flag = if primary { MONITOR_DEFAULTTOPRIMARY } else { MONITOR_DEFAULTTONEAREST };
+    work_area(unsafe { MonitorFromPoint(POINT { x, y }, flag) })
+}
+
+fn work_area(m: HMONITOR) -> Rect {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe {
-        let flag = if primary { MONITOR_DEFAULTTOPRIMARY } else { MONITOR_DEFAULTTONEAREST };
-        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, flag), &mut mi);
-        let r = mi.rcWork;
-        Rect { x: r.left as f64, y: r.top as f64, w: (r.right - r.left) as f64, h: (r.bottom - r.top) as f64 }
+        let _ = GetMonitorInfoW(m, &mut mi);
     }
+    rect(mi.rcWork)
+}
+
+fn rect(r: RECT) -> Rect {
+    Rect { x: r.left as f64, y: r.top as f64, w: (r.right - r.left) as f64, h: (r.bottom - r.top) as f64 }
+}
+
+/// 실행 알림 자리: 작업 표시줄 방향·그 화면 작업 영역·알림 영역 아이콘 자리(숨은 칸이면 없음)로 정한다.
+fn notice_spot(tray: HWND, w: f64, h: f64) -> (f64, f64) {
+    let mut bar = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+    let found = unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut bar) } != 0;
+    let edge = match bar.uEdge {
+        _ if !found => Edge::Bottom,
+        ABE_LEFT => Edge::Left,
+        ABE_TOP => Edge::Top,
+        ABE_RIGHT => Edge::Right,
+        _ => Edge::Bottom,
+    };
+    let work = if found { work_area(unsafe { MonitorFromRect(&bar.rc, MONITOR_DEFAULTTOPRIMARY) }) } else { monitor(0, 0, true) };
+    let id = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: tray, uID: TRAY_ID, ..Default::default() };
+    let icon = unsafe { Shell_NotifyIconGetRect(&id) }.ok().filter(|r| r.right > r.left && r.bottom > r.top).map(rect);
+    hint::notice_place(icon, work, edge, w, h)
 }
 
 fn put(hwnd: HWND, r: Rect) {
@@ -342,7 +364,7 @@ impl Overlay {
         }
     }
 
-    /// 실행 알림: 알림 영역 근처(작업 영역 오른쪽 아래)에 줄들을 띄운다.
+    /// 실행 알림: 알림 영역 아이콘 옆(아이콘 자리를 모르면 작업 표시줄 쪽 모서리)에 줄들을 띄운다.
     pub fn notice(&self, lines: &[String]) {
         let rows: Vec<_> = lines.iter().map(|l| Self::measure(l)).collect();
         let row_h = rows.iter().map(|(_, _, h)| *h).max().unwrap_or(0);
@@ -358,8 +380,7 @@ impl Overlay {
             })
             .collect();
         NOTE.with(|p| *p.borrow_mut() = pieces);
-        let s = monitor(0, 0, true);
-        let (x, y) = (s.x + s.w - (w + NOTICE_GAP) as f64, s.y + s.h - (h + NOTICE_GAP) as f64);
+        let (x, y) = notice_spot(self.tray, w as f64, h as f64);
         put(self.notice, Rect { x, y, w: w as f64, h: h as f64 });
     }
 
