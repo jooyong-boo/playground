@@ -10,11 +10,16 @@ EVENT = {"type": "message", "channel": "C1", "ts": "111.222", "user": "U1", "tex
 
 
 class FakeSlack:
-    def __init__(self):
+    def __init__(self, thread=None):
         self.posts = []
+        self.thread = thread or []
 
     def chat_postMessage(self, **kwargs):
         self.posts.append(kwargs)
+        return {"ts": "999.000"}
+
+    def conversations_replies(self, **kwargs):
+        return {"messages": self.thread}
 
 
 @pytest.fixture
@@ -31,10 +36,14 @@ def lines_seen(engine):
     return engine.seen.read_text(encoding="utf-8").splitlines() if engine.seen.exists() else []
 
 
-def run(event, engine):
+def run(event, engine, history=None):
     slack = FakeSlack()
-    local_bot.handle_message(event, slack, engine)
+    local_bot.handle_message(event, slack, engine, history)
     return slack
+
+
+def rows(history):
+    return [l.split("\t") for l in history.read_text(encoding="utf-8").splitlines()]
 
 
 def test_reply_on_typo(engine):
@@ -95,3 +104,59 @@ def test_engine_missing_binary_skips(tmp_path):
     e = local_bot.Engine([str(tmp_path / "없음")], timeout=1.0)
     assert run(EVENT, e).posts == []
     assert run(EVENT, e).posts == []
+
+
+FOOTER = "\n*다음을 사용하여 보냄* <@U0AUA47U5GF|Claude>"
+
+
+def test_attribution_line_not_judged(engine):
+    """[task:slack-local-spellcheck:T-08] 슬랙이 붙이는 출처 줄(다음을 사용하여 보냄 @앱, Sent using @앱)은 판정하지 않고, 그 줄만 빼면 맞는 메시지엔 답글이 없다."""
+    assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요" + FOOTER}, engine).posts == []
+    assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요\n*Sent using* <@U1|Claude>"}, engine).posts == []
+    assert run({**EVENT, "text": "ㅇㅋ" + FOOTER}, engine).posts == []  # 출처 줄을 빼면 5자 미만
+    slack = run({**EVENT, "text": "오늘 회의 됬다" + FOOTER}, engine)
+    assert len(slack.posts) == 1
+    assert lines_seen(engine) == ["오늘 점심 뭐 먹을까요", "오늘 점심 뭐 먹을까요", "오늘 회의 됬다"]
+
+
+def test_reply_recorded_in_history(engine, tmp_path):
+    """[task:slack-local-spellcheck:T-09] 답글을 단 메시지는 slack-history.tsv 에 history.tsv 와 같은 5칸(앱 slack)으로 남고, 기록 실패가 답글을 막지 않는다."""
+    history = tmp_path / "data" / "slack-history.tsv"
+    run({**EVENT, "text": "오늘 점심 뭐 먹을까요"}, engine, history)
+    assert not history.exists()  # 답글이 없으면 기록도 없다
+    run({**EVENT, "text": "오늘 회의 됬다\n내일은 안되요"}, engine, history)
+    [row] = rows(history)
+    assert len(row) == 5 and row[0][:4].isdigit() and row[1] == "slack"
+    assert row[2] == "오늘 회의 됬다 내일은 안되요" and row[3] == "됬다→됐다 / 안되요→안 돼요" and row[4] == ""
+    history.write_text("x\tslack\ta\tb\t\n" * 1100, encoding="utf-8")
+    run(EVENT, engine, history)
+    assert len(rows(history)) == 1000
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    assert len(run(EVENT, engine, blocked / "slack-history.tsv").posts) == 1  # 폴더 자리에 파일이 있어 기록 실패
+
+
+def test_x_reaction_marks_false_alarm(engine, tmp_path):
+    """[task:slack-local-spellcheck:T-10] 봇 답글에 ❌(:x:) 반응이 달리면 그 메시지 기록 줄 반응 칸이 오탐이 된다."""
+    history = tmp_path / "slack-history.tsv"
+    run(EVENT, engine, history)
+    run({**EVENT, "ts": "333.000", "text": "내일 회의 됬다"}, engine, history)
+    thread = [{"ts": "111.222", "text": EVENT["text"]}, {"ts": "999.000", "text": "✏️ 맞춤법 확인", "user": "UBOT"}]
+    reaction = {"reaction": "x", "item_user": "UBOT", "item": {"type": "message", "channel": "C1", "ts": "999.000"}}
+    for other in [{**reaction, "reaction": "thumbsup"}, {**reaction, "item_user": "U1"}]:
+        local_bot.handle_reaction(other, FakeSlack(thread), history, "UBOT")
+    assert [r[4] for r in rows(history)] == ["", ""]
+    local_bot.handle_reaction(reaction, FakeSlack(thread), history, "UBOT")
+    assert [r[4] for r in rows(history)] == ["오탐", ""]
+
+
+def test_false_alarm_pairs_suppressed(engine, tmp_path):
+    """[task:slack-local-spellcheck:T-11] 오탐으로 기록된 틀린 말→고친 말 짝은 다른 메시지에서도 답글에서 빠지고, 남는 게 없으면 답글이 없다."""
+    history = tmp_path / "slack-history.tsv"
+    history.write_text("2026-12-07 10:00:00\tslack\t예전 문장\t됬다→됐다\t오탐\n"
+                       "2026-12-07 10:00:01\tslack\t다른 문장\t몇일→며칠\t\n", encoding="utf-8")
+    slack = run({**EVENT, "text": "어제 회의 됬다 안되요 몇일"}, engine, history)
+    assert len(slack.posts) == 1
+    text = slack.posts[0]["text"]
+    assert "됬다" not in text and "`안되요` → `안 돼요`" in text and "`몇일` → `며칠`" in text
+    assert run({**EVENT, "text": "어제 회의는 됬다"}, engine, history).posts == []

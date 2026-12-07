@@ -4,9 +4,13 @@
 import logging
 import os
 import queue
+import re
 import subprocess
 import threading
+from datetime import datetime
 from pathlib import Path
+
+from slack_sdk.errors import SlackApiError
 
 from bot import CODE_OR_URL, should_check, slack_escape
 
@@ -14,8 +18,16 @@ log = logging.getLogger("spellcheck-local")
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SPELL_CORE = ROOT / "spell-alarm" / "core" / "target" / "release" / "spell-core"
-DEFAULT_MODELS = Path.home() / "Library" / "Application Support" / "spell-alarm" / "models"
+DATA_DIR = Path.home() / "Library" / "Application Support" / "spell-alarm"
+DEFAULT_MODELS = DATA_DIR / "models"
+DEFAULT_HISTORY = DATA_DIR / "slack-history.tsv"  # spell-alarm 의 history.tsv 와 같은 형식, 파일만 따로(앱과 동시에 고쳐 쓰지 않게)
 ENGINE_TIMEOUT = 20.0  # 첫 줄은 모델을 불러오느라 1~2초 걸린다
+HISTORY_ROWS = 1000
+HISTORY_COLS = 5  # 시각 · 앱 · 문장 · 틀린말→고친말( / 로 이음) · 반응(오탐|빈칸)
+FALSE_ALARM = "오탐"
+FALSE_ALARM_EMOJI = "x"
+# 앱이 대신 보낸 메시지에 슬랙이 붙이는 출처 줄
+ATTRIBUTION = re.compile(r"^[ \t]*\*?(?:다음을 사용하여 보냄|Sent using)\*?[ \t]*<@[^>]+>[ \t]*$", re.MULTILINE)
 
 
 class EngineError(Exception):
@@ -79,15 +91,75 @@ def format_reply(fixes: list[tuple[str, str]]) -> str:
     return "✏️ 맞춤법 확인\n" + "\n".join(f"• `{e(w)}` → `{e(r)}`" for w, r in fixes)
 
 
-def handle_message(event: dict, slack, engine: Engine) -> None:
+# --- 기록(slack-history.tsv): 답글을 단 메시지만, 이 맥 안에만 남긴다 ---
+history_lock = threading.Lock()  # 슬랙 이벤트는 여러 스레드에서 온다
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"[\t\n\r]", " ", s)
+
+
+def read_history(path: Path) -> list[list[str]]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [(l.split("\t") + [""] * HISTORY_COLS)[:HISTORY_COLS] for l in lines]
+
+
+def write_history(path: Path, rows: list[list[str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join("\t".join(r) + "\n" for r in rows[-HISTORY_ROWS:]), encoding="utf-8")
+
+
+def record(path: Path, sentence: str, fixes: list[tuple[str, str]]) -> None:
+    """기록 실패(디스크·권한)가 답글을 막지 않도록 OSError 는 로그만 남긴다."""
+    when = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    row = [when, "slack", _clean(sentence), _clean(" / ".join(f"{w}→{r}" for w, r in fixes)), ""]
+    try:
+        with history_lock:
+            write_history(path, read_history(path) + [row])
+    except OSError:
+        log.exception("기록 실패: %s", path)
+
+
+def false_alarms(path: Path) -> set[tuple[str, str]]:
+    """오탐으로 표시된 (틀린 말, 고친 말) 짝."""
+    return {tuple(p.split("→", 1)) for r in read_history(path) if r[4] == FALSE_ALARM for p in r[3].split(" / ") if "→" in p}
+
+
+def mark_false_alarm(path: Path, sentence: str) -> None:
+    """그 문장의 마지막 기록 줄을 오탐으로."""
+    sentence = _clean(sentence)
+    try:
+        with history_lock:
+            rows = read_history(path)
+            row = next((r for r in reversed(rows) if r[2] == sentence), None)
+            if row is None:
+                log.warning("오탐 표시할 기록이 없음")
+                return
+            row[4] = FALSE_ALARM
+            write_history(path, rows)
+    except OSError:
+        log.exception("오탐 기록 실패: %s", path)
+
+
+def without_attribution(text: str) -> str:
+    return ATTRIBUTION.sub("", text or "")
+
+
+def handle_message(event: dict, slack, engine: Engine, history: Path | None = None) -> None:
+    event = {**event, "text": without_attribution(event.get("text"))}
     if not should_check(event):
         return
+    lines = message_lines(event["text"])
     try:
-        found = [fix for line in message_lines(event["text"]) for fix in engine.suggest(line)]
+        found = [fix for line in lines for fix in engine.suggest(line)]
     except EngineError:
         log.exception("맞춤법 엔진 실패, 이 메시지는 건너뜀")
         return
-    fixes = list(dict.fromkeys(found))  # 같은 지적은 한 번만
+    hidden = false_alarms(history) if history else set()
+    fixes = [f for f in dict.fromkeys(found) if f not in hidden]  # 같은 지적은 한 번만, 오탐 짝은 빼고
     if not fixes:
         return
     slack.chat_postMessage(
@@ -95,6 +167,23 @@ def handle_message(event: dict, slack, engine: Engine) -> None:
         thread_ts=event.get("thread_ts") or event["ts"],
         text=format_reply(fixes),
     )
+    if history:
+        record(history, " ".join(lines), fixes)
+
+
+def handle_reaction(event: dict, slack, history: Path, bot_user: str) -> None:
+    """봇 답글에 ❌ 가 달리면 그 답글이 지적한 원래 메시지의 기록 줄을 오탐으로."""
+    item = event.get("item") or {}
+    if event.get("reaction") != FALSE_ALARM_EMOJI or event.get("item_user") != bot_user or item.get("type") != "message":
+        return
+    try:
+        # 스레드 안 메시지의 ts 를 주면 그 스레드를 돌려준다. 첫 메시지가 원래 메시지
+        thread = slack.conversations_replies(channel=item["channel"], ts=item["ts"], limit=1)["messages"]
+    except SlackApiError:
+        log.exception("오탐 표시: 원래 메시지를 못 읽음")
+        return
+    if thread:
+        mark_false_alarm(history, " ".join(message_lines(without_attribution(thread[0].get("text")))))
 
 
 def main() -> None:
@@ -108,14 +197,21 @@ def main() -> None:
         raise SystemExit(f"spell-core 가 없음: {spell_core} (spell-alarm/core 에서 cargo build --release, 또는 SPELL_CORE 지정)")
     if not (models / "et5").is_dir() or not (models / "kiwi").is_dir():
         raise SystemExit(f"모델 폴더가 없음: {models} (spell-alarm 앱을 한 번 실행해 내려받거나 SPELL_MODELS 지정)")
+    history = Path(os.environ.get("SPELL_HISTORY", DEFAULT_HISTORY))
     engine = Engine([str(spell_core), "suggest", "--et5", str(models / "et5"), "--kiwi", str(models / "kiwi")])
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
+    bot_user = app.client.auth_test()["user_id"]
+
     @app.event("message")
     def on_message(event, client):
-        handle_message(event, client, engine)
+        handle_message(event, client, engine, history)
 
-    log.info("시작(로컬 엔진): %s", spell_core)
+    @app.event("reaction_added")
+    def on_reaction(event, client):
+        handle_reaction(event, client, history, bot_user)
+
+    log.info("시작(로컬 엔진): %s, 기록 %s", spell_core, history)
     try:
         SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()
     finally:
