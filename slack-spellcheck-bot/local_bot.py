@@ -28,7 +28,8 @@ FALSE_ALARM = "오탐"
 FALSE_ALARM_EMOJI = "x"
 REPLY_EVENT = "spellcheck_reply"
 # 앱이 대신 보낸 메시지에 슬랙이 붙이는 출처 줄
-ATTRIBUTION = re.compile(r"^[ \t]*\*?(?:다음을 사용하여 보냄|Sent using)\*?[ \t]*<@[^>]+>[ \t]*$", re.MULTILINE)
+# 줄 모양(앞 줄바꿈·공백 종류)은 보내는 앱마다 달라 덩어리만 찾는다
+ATTRIBUTION = re.compile(r"[*_]?(?:다음을 사용하여 보냄|Sent using)[*_]?\s*<@[^>]+>")
 
 
 class EngineError(Exception):

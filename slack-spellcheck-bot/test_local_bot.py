@@ -117,9 +117,10 @@ def test_attribution_line_not_judged(engine):
     assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요" + FOOTER}, engine).posts == []
     assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요\n*Sent using* <@U1|Claude>"}, engine).posts == []
     assert run({**EVENT, "text": "ㅇㅋ" + FOOTER}, engine).posts == []  # 출처 줄을 빼면 5자 미만
+    assert run({**EVENT, "text": "오늘 점심 뭐 먹을까요 *다음을 사용하여 보냄*\u00a0<@U1|Claude>"}, engine).posts == []  # 같은 줄·NBSP
     slack = run({**EVENT, "text": "오늘 회의 됬다" + FOOTER}, engine)
     assert len(slack.posts) == 1
-    assert lines_seen(engine) == ["오늘 점심 뭐 먹을까요", "오늘 점심 뭐 먹을까요", "오늘 회의 됬다"]
+    assert lines_seen(engine) == ["오늘 점심 뭐 먹을까요"] * 3 + ["오늘 회의 됬다"]
 
 
 def test_reply_recorded_in_history(engine, tmp_path):
