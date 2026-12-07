@@ -74,7 +74,8 @@ class Engine:
         if reply is None:
             self.stop()
             raise EngineError("엔진이 끝남")
-        return [tuple(p.split("→", 1)) for p in reply.rstrip("\n").split("\t") if "→" in p]
+        pairs = (p.split("→", 1) for p in reply.rstrip("\n").split("\t") if "→" in p)
+        return [(w, r) for w, r in pairs if w.strip() and r.strip()]  # 지우라는 지적은 버린다
 
     def stop(self) -> None:
         if self.proc is not None:
@@ -84,8 +85,9 @@ class Engine:
 
 
 def message_lines(text: str) -> list[str]:
-    """코드·URL·멘션을 뺀 판정할 줄들."""
-    return [s for s in (l.strip() for l in CODE_OR_URL.sub("", text).splitlines()) if s]
+    """코드·URL·멘션을 뺀 판정할 문장들. spell-alarm(watch::sentences)처럼 줄과 . ? ! 에서 끊는다.
+    엔진은 한 줄에 문장이 여럿이면 뒤 문장을 지우라고 답하기 때문이다."""
+    return [s.strip() for l in CODE_OR_URL.sub("", text).splitlines() for s in re.split(r"[.?!]", l) if s.strip()]
 
 
 def format_reply(fixes: list[tuple[str, str]]) -> str:

@@ -12,4 +12,7 @@ for line in sys.stdin:
         sys.exit(1)
     if mode == "hang":
         time.sleep(60)
-    print("\t".join(f"{w}→{r}" for w, r in FIXES.items() if w in line), flush=True)
+    pairs = [f"{w}→{r}" for w, r in FIXES.items() if w in line]
+    if "지울말" in line:
+        pairs.append("지울말→")  # 엔진이 가끔 내는 '지우라는' 지적
+    print("\t".join(pairs), flush=True)

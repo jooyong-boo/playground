@@ -165,3 +165,11 @@ def test_false_alarm_pairs_suppressed(engine, tmp_path):
     text = slack.posts[0]["text"]
     assert "됬다" not in text and "`안되요` → `안 돼요`" in text and "`몇일` → `며칠`" in text
     assert run({**EVENT, "text": "어제 회의는 됬다"}, engine, history).posts == []
+
+
+def test_sentences_split_and_deletions_dropped(engine):
+    """한 줄의 여러 문장은 spell-alarm 처럼 . ? ! 에서 끊어 따로 판정하고, 고친 말이 빈 지적은 버린다."""
+    slack = run({**EVENT, "text": "확인입니다. 오늘 회의 됬다? 지울말 있음"}, engine)
+    assert lines_seen(engine) == ["확인입니다", "오늘 회의 됬다", "지울말 있음"]
+    assert len(slack.posts) == 1 and "지울말" not in slack.posts[0]["text"]
+    assert run({**EVENT, "text": "지울말 하나만 있음"}, engine).posts == []
