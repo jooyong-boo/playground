@@ -56,6 +56,14 @@ def test_icons_from_one_script_and_packaged(tmp_path):
         assert z.read(APP + "Resources/AppIcon.icns") == (ROOT / "assets" / "AppIcon.icns").read_bytes()
         info = plistlib.loads(z.read(APP + "Info.plist"))
     assert info["CFBundleIconFile"] == "AppIcon"
+    # 손쉬운 사용 허용은 서명의 지정 요구 사항에 묶인다. 임시 서명 기본값(cdhash)이면 다시 빌드할 때마다 허용이 풀린다
+    with zipfile.ZipFile(MAC_ZIP) as z:
+        z.extractall(tmp_path / "mac")
+    app = tmp_path / "mac" / APP.split("/Contents/")[0]
+    for f in (app / "Contents" / "MacOS").iterdir():
+        f.chmod(0o755)
+    req = subprocess.run(["codesign", "-d", "-r-", str(app)], capture_output=True, text=True)
+    assert 'designated => identifier "local.spell-alarm"' in req.stdout + req.stderr
     with zipfile.ZipFile(WIN_ZIP) as z:
         exe = z.read("spell-alarm/spell-alarm.exe")
     res = _resources(exe)

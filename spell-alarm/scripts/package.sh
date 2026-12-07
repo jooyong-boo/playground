@@ -69,7 +69,8 @@ PLIST
 # 개발용 절대 경로 rpath 를 빼고 @executable_path 만 남긴다. 고치면 서명이 깨지므로 임시 서명을 다시 한다
 install_name_tool -delete_rpath "$ROOT/core/../vendor/kiwi/mac_arm64/lib" "$APP/MacOS/spell-alarm"
 codesign -s - -f "$APP/MacOS/libkiwi.0.dylib" 2>/dev/null
-codesign -s - -f "$STAGE/spell-alarm/spell-alarm.app" 2>/dev/null
+# 손쉬운 사용 허용은 지정 요구 사항에 묶인다. 임시 서명 기본값(cdhash)은 빌드마다 바뀌어 허용이 풀리므로 번들 ID 로 묶는다
+codesign -s - -f -r='designated => identifier "local.spell-alarm"' "$STAGE/spell-alarm/spell-alarm.app" 2>/dev/null
 readme > "$STAGE/spell-alarm/README.txt"
 pack spell-alarm-macos-arm64.zip
 
