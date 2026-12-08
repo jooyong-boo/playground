@@ -175,3 +175,14 @@ def test_sentences_split_and_deletions_dropped(engine):
     assert lines_seen(engine) == ["확인입니다", "오늘 회의 됬다", "지울말 있음"]
     assert len(slack.posts) == 1 and "지울말" not in slack.posts[0]["text"]
     assert run({**EVENT, "text": "지울말 하나만 있음"}, engine).posts == []
+
+
+def test_engine_cmd_passes_modes():
+    """[task:spell-modes:T-05] SPELL_MODES 가 있으면 엔진에 --modes 로 넘기고, 없으면 넘기지 않는다(둘 다 켬)."""
+    from pathlib import Path
+
+    from local_bot import engine_cmd
+
+    base = engine_cmd(Path("/sc"), Path("/m"), {})
+    assert base == ["/sc", "suggest", "--et5", "/m/et5", "--kiwi", "/m/kiwi"]
+    assert engine_cmd(Path("/sc"), Path("/m"), {"SPELL_MODES": "spelling"}) == base + ["--modes", "spelling"]

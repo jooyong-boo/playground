@@ -219,6 +219,12 @@ def handle_reaction(event: dict, slack, history: Path, bot_user: str) -> None:
     mark_false_alarm(history, sentence)
 
 
+def engine_cmd(spell_core: Path, models: Path, env) -> list[str]:
+    """SPELL_MODES(예: spelling 또는 spacing, 기본 둘 다)로 맞춤법·띄어쓰기 지적을 따로 켠다."""
+    cmd = [str(spell_core), "suggest", "--et5", str(models / "et5"), "--kiwi", str(models / "kiwi")]
+    return cmd + ["--modes", env["SPELL_MODES"]] if env.get("SPELL_MODES") else cmd
+
+
 def main() -> None:
     from slack_bolt import App
     from slack_bolt.adapter.socket_mode import SocketModeHandler
@@ -231,7 +237,7 @@ def main() -> None:
     if not (models / "et5").is_dir() or not (models / "kiwi").is_dir():
         raise SystemExit(f"모델 폴더가 없음: {models} (spell-alarm 앱을 한 번 실행해 내려받거나 SPELL_MODELS 지정)")
     history = Path(os.environ.get("SPELL_HISTORY", DEFAULT_HISTORY))
-    engine = Engine([str(spell_core), "suggest", "--et5", str(models / "et5"), "--kiwi", str(models / "kiwi")])
+    engine = Engine(engine_cmd(spell_core, models, os.environ))
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
     bot_user = app.client.auth_test()["user_id"]
