@@ -106,11 +106,14 @@ impl Checker {
         Ok(self.kiwi.has_typo(&text)? || self.et5_fixes(&text)?.is_some())
     }
 
-    /// et5 가 고친 글. 그대로거나 다른 말로 바꿔 쓴 것이면(rewrite) None
-    fn et5_fixes(&mut self, text: &str) -> Res<Option<String>> {
+    /// et5 가 고친 (틀린 말, 고친 말). 그대로거나, 다른 말로 바꿔 썼거나(rewrite), 의심스러운 고침만 남으면 None
+    fn et5_fixes(&mut self, text: &str) -> Res<Option<Vec<(String, String)>>> {
         let fixed = self.et5.correct(text)?;
-        let changed = prefilter::normalize(text) != prefilter::normalize(&fixed);
-        Ok((changed && !rewrite::is_rewrite(text, &fixed)).then_some(fixed))
+        if prefilter::normalize(text) == prefilter::normalize(&fixed) || rewrite::is_rewrite(text, &fixed) {
+            return Ok(None);
+        }
+        let items: Vec<_> = hint::changed(hint::word_diff(text, &fixed)).into_iter().filter(|(w, f)| !rewrite::doubtful(w, f)).collect();
+        Ok((!items.is_empty()).then_some(items))
     }
 
     /// 오류면 Some(틀린 말 → 고친 말 목록), 아니면 None. et5 가 고친 어절을 먼저, 없으면 Kiwi 가 고친 형태.
@@ -119,8 +122,8 @@ impl Checker {
         if text.is_empty() || prefilter::has_composing(&text) {
             return Ok(None); // 조합 중 낱자가 섞인 글은 판정하지 않는다
         }
-        let items = if let Some(fixed) = self.et5_fixes(&text)? {
-            hint::word_diff(&text, &fixed)
+        let items = if let Some(items) = self.et5_fixes(&text)? {
+            items
         } else {
             let typos = self.kiwi.typos(&text)?;
             if typos.is_empty() {

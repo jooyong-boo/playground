@@ -55,9 +55,27 @@ pub fn is_rewrite(before: &str, after: &str) -> bool {
     widest_change(&jamo(before), &jamo(after)) > MAX_SPAN
 }
 
+/// 채팅에서 맞는 말인데 et5 가 자주 고치는 것 (bench/slack_fp.tsv).
+/// 끝 음절을 지움(작업에→작업), 끝의 데↔대(못한데→못한대, 문맥 따라 둘 다 맞음), 구어체 니→너.
+pub fn doubtful(wrong: &str, fixed: &str) -> bool {
+    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<Vec<_>>();
+    let (w, f) = (bare(wrong), bare(fixed));
+    let drops_end = !f.is_empty() && w.len() > f.len() && w.starts_with(&f);
+    let de_dae = w.len() == f.len()
+        && w[..w.len() - 1] == f[..f.len() - 1]
+        && matches!((w.last(), f.last()), (Some('데'), Some('대')) | (Some('대'), Some('데')));
+    drops_end || de_dae || (w == ['니'] && f == ['너'])
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_rewrite;
+    use super::{doubtful, is_rewrite};
+
+    #[test]
+    fn doubtful_fixes() {
+        assert!(doubtful("작업에", "작업") && doubtful("못한데", "못 한대") && doubtful("니", "너"));
+        assert!(!doubtful("됬을거야", "됐을거야") && !doubtful("않고쳐", "안고쳐") && !doubtful("모르는 데", "모르는데"));
+    }
 
     #[test]
     fn rewrite_vs_fix() {
