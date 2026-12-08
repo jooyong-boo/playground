@@ -5,7 +5,6 @@ from glob import glob
 from pathlib import Path
 
 from bench import engines
-from train.rewrite import is_rewrite
 
 MODELS = Path.home() / "Library" / "Application Support" / "spell-alarm" / "models"
 ORIG_DIR = MODELS / "et5"
@@ -29,12 +28,7 @@ def flags(root: Path, sentences: list[str], drop_rewrites: bool = False) -> list
     """drop_rewrites: 바꿔 쓰기로 보이는 교정은 판정에서 버린다(학습 없이 거름망만 쓴 비교 기준)."""
     m = _model(root)
 
-    def filtered(t: str) -> str:
-        fixed = m.correct(t)
-        return t if is_rewrite(t, fixed) else fixed
-
-    fix = filtered if drop_rewrites else m.correct
-    return [engines.et5_check(s, correct=fix) for s in sentences]
+    return [engines.et5_check(s, correct=m.correct, drop_rewrites=drop_rewrites) for s in sentences]
 
 
 def false_positive_rate(root: Path, sentences: list[str], drop_rewrites: bool = False) -> float:

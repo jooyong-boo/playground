@@ -1,0 +1,66 @@
+//! 교정이 아니라 다른 말로 바꿔 쓴 것인지 (train/rewrite.py 와 같은 판정).
+//! 공백을 뺀 자모열에서 바뀐 구간 하나가 MAX_SPAN 자모보다 길면 바꿔 쓰기.
+
+const MAX_SPAN: usize = 2; // 됬→됐·몇일→며칠·금새→금세 는 1~2 자모, 확인할께요→알게요·뷁→즌 은 그보다 길다
+
+/// 한글 음절을 초·중·종성으로 푼다(유니코드 NFD 와 같다). 다른 글자는 그대로.
+fn jamo(text: &str) -> Vec<char> {
+    let trimmed = text.trim_end_matches(['.', '?', '!', ' ']);
+    let mut out = Vec::new();
+    for c in trimmed.chars().filter(|c| !c.is_whitespace()) {
+        let s = c as u32;
+        if !(0xAC00..=0xD7A3).contains(&s) {
+            out.push(c);
+            continue;
+        }
+        let i = s - 0xAC00;
+        out.push(char::from_u32(0x1100 + i / 588).unwrap());
+        out.push(char::from_u32(0x1161 + i % 588 / 28).unwrap());
+        if i % 28 != 0 {
+            out.push(char::from_u32(0x11A7 + i % 28).unwrap());
+        }
+    }
+    out
+}
+
+/// 가장 긴 공통 구간 (a 시작, b 시작, 길이). 같은 길이면 a 에서 먼저 끝나는 것 (difflib.find_longest_match 와 같다)
+fn longest(a: &[char], b: &[char]) -> (usize, usize, usize) {
+    let (mut best, mut prev) = ((0, 0, 0), vec![0usize; b.len() + 1]);
+    for i in 0..a.len() {
+        let mut cur = vec![0usize; b.len() + 1];
+        for j in 0..b.len() {
+            if a[i] == b[j] {
+                cur[j + 1] = prev[j] + 1;
+                if cur[j + 1] > best.2 {
+                    best = (i + 1 - cur[j + 1], j + 1 - cur[j + 1], cur[j + 1]);
+                }
+            }
+        }
+        prev = cur;
+    }
+    best
+}
+
+/// 같은 구간 사이에 남은 바뀐 구간 중 가장 긴 것 (difflib 의 opcodes 를 재귀로)
+fn widest_change(a: &[char], b: &[char]) -> usize {
+    let (i, j, k) = longest(a, b);
+    if k == 0 {
+        return a.len().max(b.len());
+    }
+    widest_change(&a[..i], &b[..j]).max(widest_change(&a[i + k..], &b[j + k..]))
+}
+
+pub fn is_rewrite(before: &str, after: &str) -> bool {
+    widest_change(&jamo(before), &jamo(after)) > MAX_SPAN
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_rewrite;
+
+    #[test]
+    fn rewrite_vs_fix() {
+        assert!(is_rewrite("확인할께요", "알게요"));
+        assert!(!is_rewrite("됬다고", "됐다고"));
+    }
+}

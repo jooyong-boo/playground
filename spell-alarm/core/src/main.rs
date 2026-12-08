@@ -5,6 +5,7 @@
 //!   secure <역할> <서브롤> <0|1>       읽지 않을 입력 칸이면 1
 //!   kiwi <폴더> / correct <폴더>       엔진 하나씩 (비교용)
 //!   probe                             1초마다 맨 앞 앱 입력 칸을 읽어 길이·앞 20자 출력 (확인용만)
+//!   rewrite                           줄 "전\t후" 마다 바꿔 쓰기(1)·교정(0)
 //!   judge --et5 <폴더> --kiwi <폴더>   줄마다 "판정(0|1)\t밀리초", 끝에 "rss_mb\t값"
 //!   watch --stdin --et5 <폴더> --kiwi <폴더>   가짜 입력 칸으로 감시 규칙 확인 (tests/test_watch.py)
 //!   fetch --manifest <파일> --dir <폴더>       모델 내려받기 확인
@@ -25,6 +26,7 @@ mod overlay_mac;
 mod overlay_win;
 #[cfg(target_os = "macos")]
 mod permission;
+mod rewrite;
 mod prefilter;
 mod study;
 mod tray;
@@ -94,7 +96,14 @@ impl Checker {
         if text.is_empty() {
             return Ok(false);
         }
-        Ok(self.kiwi.has_typo(&text)? || prefilter::normalize(&text) != prefilter::normalize(&self.et5.correct(&text)?))
+        Ok(self.kiwi.has_typo(&text)? || self.et5_fixes(&text)?.is_some())
+    }
+
+    /// et5 가 고친 글. 그대로거나 다른 말로 바꿔 쓴 것이면(rewrite) None
+    fn et5_fixes(&mut self, text: &str) -> Res<Option<String>> {
+        let fixed = self.et5.correct(text)?;
+        let changed = prefilter::normalize(text) != prefilter::normalize(&fixed);
+        Ok((changed && !rewrite::is_rewrite(text, &fixed)).then_some(fixed))
     }
 
     /// 오류면 Some(틀린 말 → 고친 말 목록), 아니면 None. et5 가 고친 어절을 먼저, 없으면 Kiwi 가 고친 형태.
@@ -103,8 +112,7 @@ impl Checker {
         if text.is_empty() || prefilter::has_composing(&text) {
             return Ok(None); // 조합 중 낱자가 섞인 글은 판정하지 않는다
         }
-        let fixed = self.et5.correct(&text)?;
-        let items = if prefilter::normalize(&text) != prefilter::normalize(&fixed) {
+        let items = if let Some(fixed) = self.et5_fixes(&text)? {
             hint::word_diff(&text, &fixed)
         } else {
             let typos = self.kiwi.typos(&text)?;
@@ -309,6 +317,16 @@ fn suggest_cmd(args: &[String]) -> Res<()> {
     Ok(())
 }
 
+/// 표준입력 줄 "고치기 전\t고친 뒤" → 바꿔 쓰기면 1, 교정이면 0. 확인용 (tests/test_rewrite_filter.py).
+fn rewrite_cmd() -> Res<()> {
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let (before, after) = line.split_once('\t').ok_or("입력 줄 형식이 틀림 (고치기 전\t고친 뒤)")?;
+        println!("{}", u8::from(rewrite::is_rewrite(before, after)));
+    }
+    Ok(())
+}
+
 /// 표준입력 줄 "커서\t글\t틀린 말\t고친 말" → "시작\t길이\t바꾼 글" 또는 "-". 확인용.
 fn apply_cmd() -> Res<()> {
     for line in std::io::stdin().lock().lines() {
@@ -434,6 +452,7 @@ fn main() -> ExitCode {
         Some("watch") if args.iter().any(|a| a == "--stdin") => watch_stdin(&args),
         Some("fetch") => fetch_cmd(&args),
         Some("suggest") => suggest_cmd(&args),
+        Some("rewrite") => rewrite_cmd(),
         Some("place") => place_cmd(&args),
         Some("bubble") => {
             let items: Vec<(String, String)> = std::io::stdin()
