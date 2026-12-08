@@ -210,23 +210,28 @@ def prepare_teacher() -> None:
 
 
 def distill_pairs() -> list[tuple[str, str]]:
-    """선생이 원문으로 되돌린 혼동어 쌍 + 같은 수의 혼동어를 맞게 쓴 문장 그대로 두기 쌍."""
+    """선생이 원문으로 되돌린 혼동어 쌍 + 그 원문(혼동어를 맞게 쓴 문장) 그대로 두기 쌍."""
     work, _, _ = _paths()
     cands = [tuple(l.split("\t")) for l in (work / "cands.tsv").read_text(encoding="utf-8").splitlines()]
     taught = (work / "teacher_out.txt").read_text(encoding="utf-8").splitlines()
     assert len(taught) == len(cands), f"선생 교정이 덜 끝남 {len(taught)}/{len(cands)}"
     kept = teacher_filter(cands, lambda xs: taught)
-    used = {s for _, s in cands}
-    swapper = Swapper(load_confusables())
-    right = [s for s in train_pool() if s not in used and swapper.swaps(s)]
-    random.Random(SEED).shuffle(right)
-    return kept + [(s, s) for s in right[:len(kept)]]
+    return kept + [(r, r) for _, r in kept]  # 같은 문장의 맞게 쓴 꼴은 그대로 두기(틀린 꼴과 짝을 이뤄 차이만 배우게)
 
 
 def train_and_export(steps: int | None) -> None:
-    from train import export, finetune
+    from train import data, export, finetune, noise
     _, hf_out, out = _paths()
-    own = [(src, tgt) for src, tgt in finetune.training_pairs() if not is_test_sentence(tgt)]
+    # 일반 오타 쌍의 정답은 원본 et5 교정문(철자 지식을 지킨다). 다만 공백을 넣기만 한 교정은 원문으로 되돌린다:
+    # 1차(교정문 그대로) 보류 오탐 20.0%, 2차(원문만) 7.2%·벤치 전체 56%, 3차(띄어쓰기만 바꾼 것 모두 원문) 13.2%·68%
+    sentences = finetune.chosen_sentences()
+    taught = finetune.teacher_outputs(sentences)
+    goal = {}
+    for s in sentences:
+        g = finetune.target(s, taught[s])
+        spacing_only = "".join(g.split()) == "".join(s.split())
+        goal[s] = s if spacing_only and len(g.split()) > len(s.split()) else g  # 공백을 넣기만 한 교정(복합어 쪼개기 등)만 원문으로
+    own = [(src, goal[s]) for src, s in noise.make_pairs(sentences, seed=data.SEED) if not is_test_sentence(s)]
     mine = distill_pairs()
     pairs = own + mine
     random.Random(SEED).shuffle(pairs)
