@@ -56,14 +56,22 @@ pub fn is_rewrite(before: &str, after: &str) -> bool {
 }
 
 /// 채팅에서 맞는 말인데 et5 가 자주 고치는 것 (bench/slack_fp.tsv).
-/// 끝 음절을 지움(작업에→작업), 끝의 데↔대(못한데→못한대, 문맥 따라 둘 다 맞음), 구어체 니→너.
+/// 한 어절 끝 한 음절을 지움(작업에→작업, 단 그리고고→그리고 같은 되풀이 오타는 제외),
+/// 끝의 데↔대·데요↔대요(못한데→못한대, 문맥 따라 둘 다 맞음), 구어체 니→너.
+/// ponytail: 데↔대 는 인용(결혼한대)도 같이 놓친다. et5 가 문맥으로 못 가려 알려진 한계
 pub fn doubtful(wrong: &str, fixed: &str) -> bool {
     let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<Vec<_>>();
     let (w, f) = (bare(wrong), bare(fixed));
-    let drops_end = !f.is_empty() && w.len() > f.len() && w.starts_with(&f);
-    let de_dae = w.len() == f.len()
-        && w[..w.len() - 1] == f[..f.len() - 1]
-        && matches!((w.last(), f.last()), (Some('데'), Some('대')) | (Some('대'), Some('데')));
+    let drops_end = !wrong.contains(' ')
+        && w.len() == f.len() + 1
+        && w.starts_with(&f)
+        && f.last().is_some_and(|c| Some(c) != w.last());
+    let trim = |v: &[char]| v.strip_suffix(&['요']).unwrap_or(v).to_vec();
+    let (w2, f2) = (trim(&w), trim(&f));
+    let de_dae = w2.len() == f2.len()
+        && !w2.is_empty()
+        && w2[..w2.len() - 1] == f2[..f2.len() - 1]
+        && matches!((w2.last(), f2.last()), (Some('데'), Some('대')) | (Some('대'), Some('데')));
     drops_end || de_dae || (w == ['니'] && f == ['너'])
 }
 
@@ -75,6 +83,9 @@ mod tests {
     fn doubtful_fixes() {
         assert!(doubtful("작업에", "작업") && doubtful("못한데", "못 한대") && doubtful("니", "너"));
         assert!(!doubtful("됬을거야", "됐을거야") && !doubtful("않고쳐", "안고쳐") && !doubtful("모르는 데", "모르는데"));
+        assert!(doubtful("온데요", "온대요"));
+        // 되풀이 오타·묶인 어절은 진짜 오류일 수 있다
+        assert!(!doubtful("그리고고", "그리고") && !doubtful("회의 했는데요요", "회의했는데요"));
     }
 
     #[test]

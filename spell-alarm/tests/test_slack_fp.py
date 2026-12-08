@@ -43,5 +43,6 @@ def test_bench_gate_kept():
 def test_holdout_fp_not_worse():
     """[task:slack-fp-filter:T-04] holdout 500문장 오탐률이 18.8% 보다 늘지 않는다."""
     holdout = data.read_holdout()
+    assert len(holdout) == 500
     rate = sum(_judge(holdout)) / len(holdout)
     assert rate <= HOLDOUT_FP_MAX, rate
