@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -232,3 +233,108 @@ def test_bot_follows_app_modes(engine, tmp_path, monkeypatch):
     assert run({**EVENT, "text": "됬다"}, engine).posts == []  # 꺼진 묶음만 있으면 답글 없음
     monkeypatch.setenv("SPELL_MODES", "spelling")
     assert run({**EVENT, "text": "됬다"}, engine).posts != []
+
+
+# --- slack-jev-gate: 보조 용언 거름 + Jev 확인 ---
+import jev_gate
+
+
+class FakeJev:
+    """Jev 응답을 흉내 낸다. probs: 틀린 말 → 확률, error: 던질 예외, answers: 그대로 돌려줄 answers."""
+    def __init__(self, probs=None, error=None, answers=None):
+        self.probs, self.error, self.answers, self.calls = probs or {}, error, answers, []
+
+    def __call__(self, body, key, timeout):
+        self.calls.append(body)
+        if self.error:
+            raise self.error
+        if self.answers is not None:
+            return {"answers": self.answers}
+        qs = body["questions"]
+        wrong = {qid: next(w for w in self.probs if f"'{w}'" in json.dumps(q, ensure_ascii=False)) for qid, q in qs.items()}
+        return {"answers": {qid: {"type": "noul", "noul": self.probs[w]} for qid, w in wrong.items()}}
+
+
+def gate_with(fake, **env):
+    return jev_gate.make_gate({"TYPESAFE_API_KEY": "k", **env}, post=fake)
+
+
+def test_aux_spacing_rule():
+    """[task:slack-jev-gate:T-01] 공백만 다르고 띄운 뒤가 보조 용언이면 빼고, 보조 용언이 아닌 띄어쓰기는 남긴다."""
+    for w, f in [("해보세요", "해 보세요"), ("해주시겠어요", "해 주시겠어요"), ("알려줄", "알려 줄"), ("써둘게", "써 둘게"), ("돼버렸다", "돼 버렸다"),
+                 ("해봤는데", "해 봤는데"), ("응원해주면", "응원해 주면"), ("먹어버렸어", "먹어 버렸어"), ("찾아보고", "찾아 보고"), ("놓아두세요", "놓아 두세요")]:
+        assert jev_gate.aux_spacing(w, f), (w, f)
+    for w, f in [("할수있다", "할 수 있다"), ("수 밖에", "수밖에"), ("됬다", "됐다"), ("국어선생님", "국어 선생님"),
+                 ("해볼수있다", "해 볼 수 있다"), ("해이거", "해 이거"), ("공부 하는", "공부하는"),
+                 ("가보고싶다", "가 보고 싶다"),  # -고 싶다 는 띄어야 하는 자리라 남긴다
+                 # 조사·명사 뒤, 보조 용언과 첫 음절이 같은 흔한 말 앞의 띄어쓰기는 진짜 오류라 남긴다
+                 ("집에가요", "집에 가요"), ("학교에오세요", "학교에 오세요"), ("회사에있어요", "회사에 있어요"), ("사과가있어요", "사과가 있어요"),
+                 ("친구에게주세요", "친구에게 주세요"), ("책상에놓고", "책상에 놓고"), ("집에서보자", "집에서 보자"), ("엄마한테가", "엄마한테 가"),
+                 ("너와가고", "너와 가고"), ("여기에두고", "여기에 두고"), ("회사가요", "회사 가요"), ("회사내", "회사 내"),
+                 ("그래내가", "그래 내가"), ("이거내일", "이거 내일"), ("그래오늘", "그래 오늘"), ("해가장", "해 가장"), ("그래주말에", "그래 주말에")]:
+        assert not jev_gate.aux_spacing(w, f), (w, f)
+
+
+def test_reply_drops_aux_spacing(engine):
+    """[task:slack-jev-gate:T-01] 답글에서 보조 용언 띄어쓰기(`해보세요`)는 빠지고 `할수있다→할 수 있다` 는 남는다."""
+    slack = run({**EVENT, "text": "할수있다 해보세요"}, engine)
+    text = slack.posts[0]["text"]
+    assert "할수있다" in text and "해보세요" not in text
+
+
+def test_gate_drops_below_threshold(engine, tmp_path):
+    """[task:slack-jev-gate:T-02] Jev 확률이 0.7 미만인 지적은 빠지고, 요청에는 jev-latest·가이드·문장·교정안이 실린다. JEV_MIN 으로 기준을 바꾼다."""
+    fake = FakeJev({"됬다": 0.9, "몇일": 0.69})
+    slack = FakeSlack()
+    local_bot.handle_message({**EVENT, "text": "됬다 몇일"}, slack, engine, None, gate_with(fake))
+    assert "`됬다` → `됐다`" in slack.posts[0]["text"] and "몇일" not in slack.posts[0]["text"]
+    body = json.dumps(fake.calls[0], ensure_ascii=False)
+    assert fake.calls[0]["model"] == "jev-latest" and "됬다 몇일" in body and "'몇일'" in body and "'며칠'" in body
+    assert "보조 용언" in body  # 가이드가 실린다
+    slack2 = FakeSlack()
+    local_bot.handle_message({**EVENT, "text": "됬다 몇일"}, slack2, engine, None, gate_with(FakeJev({"됬다": 0.9, "몇일": 0.69}), JEV_MIN="0.5"))
+    assert "몇일" in slack2.posts[0]["text"]
+
+
+def test_gate_one_request_per_message(engine):
+    """[task:slack-jev-gate:T-03] 한 메시지의 지적들은 Jev 한 번에 묻고, 지적이 없는 메시지는 Jev 에 보내지 않는다."""
+    fake = FakeJev({"됬다": 0.9, "몇일": 0.9})
+    local_bot.handle_message({**EVENT, "text": "됬다.\n몇일"}, FakeSlack(), engine, None, gate_with(fake))
+    assert len(fake.calls) == 1 and len(fake.calls[0]["questions"]) == 2
+    local_bot.handle_message({**EVENT, "text": "오늘 점심 뭐 먹을까요"}, FakeSlack(), engine, None, gate_with(fake))
+    local_bot.handle_message({**EVENT, "text": "해보세요"}, FakeSlack(), engine, None, gate_with(fake))  # 보조 용언만 → 물을 지적 없음
+    assert len(fake.calls) == 1
+
+
+def test_gate_all_dropped_no_reply_no_history(engine, tmp_path):
+    """[task:slack-jev-gate:T-04] 지적이 모두 빠지면 답글도 기록도 없다."""
+    history = tmp_path / "h.tsv"
+    slack = FakeSlack()
+    local_bot.handle_message({**EVENT, "text": "됬다 몇일"}, slack, engine, history, gate_with(FakeJev({"됬다": 0.1, "몇일": 0.2})))
+    assert slack.posts == [] and not history.exists()
+
+
+@pytest.mark.parametrize("fake", [FakeJev(error=OSError("network")), FakeJev(error=TimeoutError()),
+                                  FakeJev(answers={}), FakeJev(answers={"q0": {"noul": "x"}})])
+def test_gate_failure_keeps_engine_result(engine, fake, caplog):
+    """[task:slack-jev-gate:T-05] Jev 가 실패(네트워크·시간 초과·응답 형식 오류)하면 엔진 결과로 답글을 달고 로그에 남긴다."""
+    slack = FakeSlack()
+    local_bot.handle_message({**EVENT, "text": "됬다"}, slack, engine, None, gate_with(fake))
+    assert "`됬다` → `됐다`" in slack.posts[0]["text"]
+    assert any("Jev" in r.getMessage() for r in caplog.records if r.levelname in ("ERROR", "WARNING"))
+
+
+def test_gate_off_without_key(caplog):
+    """[task:slack-jev-gate:T-05] TYPESAFE_API_KEY 가 없으면 Jev 확인을 끄고(엔진 결과 그대로) 로그에 남긴다."""
+    assert jev_gate.make_gate({}) is None
+    assert any("TYPESAFE_API_KEY" in r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+
+
+def test_gate_skips_modes_turned_off(engine, monkeypatch):
+    """앱 메뉴에서 끈 종류의 지적만 있는 메시지는 Jev 에 보내지 않고, 켠 종류 지적만 묻는다."""
+    monkeypatch.setenv("SPELL_MODES", "spelling")
+    fake = FakeJev({"됬다": 0.9})
+    local_bot.handle_message({**EVENT, "text": "할수있다"}, FakeSlack(), engine, None, gate_with(fake))
+    assert fake.calls == []
+    local_bot.handle_message({**EVENT, "text": "할수있다 됬다"}, FakeSlack(), engine, None, gate_with(fake))
+    assert len(fake.calls) == 1 and len(fake.calls[0]["questions"]) == 1

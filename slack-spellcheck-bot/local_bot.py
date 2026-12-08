@@ -1,5 +1,5 @@
 """슬랙 메시지 맞춤법을 이 맥의 spell-alarm 엔진(`spell-core suggest`, kiwi+ET5)으로 판정해 스레드 답글로 알려 주는 봇.
-외부 모델을 부르지 않아 메시지 글이 슬랙 밖으로 나가지 않는다. bot.py(Claude 판정)와 같은 슬랙 앱을 쓰므로
+판정은 이 맥에서 하고, TYPESAFE_API_KEY 가 있으면 엔진이 지적한 메시지만 Jev 에 보내 맞는지 확인한다(jev_gate.py). bot.py(Claude 판정)와 같은 슬랙 앱을 쓰므로
 둘 중 하나만 켠다(같은 앱 토큰으로 둘 다 켜면 메시지가 둘 중 한쪽에만 간다)."""
 import logging
 import os
@@ -13,6 +13,7 @@ from pathlib import Path
 from slack_sdk.errors import SlackApiError
 
 from bot import CODE_OR_URL, slack_escape
+from jev_gate import aux_spacing, make_gate
 
 log = logging.getLogger("spellcheck-local")
 
@@ -129,6 +130,12 @@ def sections(fixes: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[
     return spelling, spacing
 
 
+def wanted(fix: tuple[str, str], modes: set[str]) -> bool:
+    """켠 종류(맞춤법·띄어쓰기) 몫이 있는 지적인가."""
+    spelling, spacing = sections([fix])
+    return bool(("spelling" in modes and spelling) or ("spacing" in modes and spacing))
+
+
 def format_reply(fixes: list[tuple[str, str]], modes: set[str] = frozenset({"spelling", "spacing"})) -> str:
     """켠 묶음만, 지적이 있는 묶음만. 보일 게 없으면 빈 글."""
     e = slack_escape
@@ -205,7 +212,7 @@ def without_attribution(text: str) -> str:
     return ATTRIBUTION.sub("", text or "")
 
 
-def handle_message(event: dict, slack, engine: Engine, history: Path | None = None) -> None:
+def handle_message(event: dict, slack, engine: Engine, history: Path | None = None, gate=None) -> None:
     event = {**event, "text": without_attribution(event.get("text"))}
     if not should_check(event):
         return
@@ -216,11 +223,15 @@ def handle_message(event: dict, slack, engine: Engine, history: Path | None = No
         log.exception("맞춤법 엔진 실패, 이 메시지는 건너뜀")
         return
     hidden = false_alarms(history) if history else set()
-    fixes = [f for f in dict.fromkeys(found) if f not in hidden]  # 같은 지적은 한 번만, 오탐 짝은 빼고
-    text = format_reply(fixes, current_modes())  # 앱 메뉴에서 끈 묶음은 메시지마다 다시 읽어 뺀다
+    fixes = [f for f in dict.fromkeys(found) if f not in hidden and not aux_spacing(*f)]  # 같은 지적은 한 번만, 오탐 짝·붙여 써도 되는 보조 용언은 빼고
+    modes = current_modes()  # 앱 메뉴에서 끈 묶음은 메시지마다 다시 읽어 뺀다
+    fixes = [f for f in fixes if wanted(f, modes)]  # 끈 종류만 있는 지적은 Jev 에도 보내지 않게 먼저 뺀다
+    sentence = " ".join(lines)
+    if gate:
+        fixes = gate(sentence, fixes)  # Jev 가 맞다고 본 지적만
+    text = format_reply(fixes, modes)
     if not text:
         return
-    sentence = " ".join(lines)
     slack.chat_postMessage(
         channel=event["channel"],
         thread_ts=event.get("thread_ts") or event["ts"],
@@ -281,13 +292,14 @@ def main() -> None:
         raise SystemExit(f"모델 폴더가 없음: {models} (spell-alarm 앱을 한 번 실행해 내려받거나 SPELL_MODELS 지정)")
     history = Path(os.environ.get("SPELL_HISTORY", DEFAULT_HISTORY))
     engine = Engine(engine_cmd(spell_core, models, os.environ))
+    gate = make_gate(os.environ)  # 지적한 메시지만 Jev 에 보내 맞는지 확인(TYPESAFE_API_KEY 없으면 끔)
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
     bot_user = app.client.auth_test()["user_id"]
 
     @app.event("message")
     def on_message(event, client):
-        handle_message(event, client, engine, history)
+        handle_message(event, client, engine, history, gate)
 
     @app.event("reaction_added")
     def on_reaction(event, client):

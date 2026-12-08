@@ -80,7 +80,7 @@ docker exec spellcheck-bot python cost.py   # 컨테이너 안에서 비용 확�
 
 ## 6. 로컬 엔진 모드 (API 없이, 맥)
 
-`local_bot.py` 는 Claude 대신 이 맥의 spell-alarm 엔진(`spell-core suggest`, kiwi+ET5)으로 판정한다. 외부 모델을 부르지 않아 API 키·비용이 없고 메시지 글이 슬랙 밖으로 나가지 않는다. 답글에는 `틀린 말` → `고친 말` 만 붙는다(이유 없음).
+`local_bot.py` 는 Claude 대신 이 맥의 spell-alarm 엔진(`spell-core suggest`, kiwi+ET5)으로 판정한다. 판정은 이 맥에서 한다. `TYPESAFE_API_KEY` 가 있으면 엔진이 지적한 메시지만 Jev(TypeSafe)에 보내 맞는 지적인지 한 번 더 묻는다(아래). 답글에는 `틀린 말` → `고친 말` 만 붙는다(이유 없음).
 
 같은 슬랙 앱 토큰을 쓰므로 **Docker 봇(`bot.py`)은 끄고** 켠다. 둘 다 켜 두면 메시지가 둘 중 한쪽에만 간다.
 
@@ -94,6 +94,7 @@ set -a; source .env; set +a                         # SLACK_BOT_TOKEN·SLACK_APP
 
 경로가 다르면 `SPELL_CORE`(실행 파일)·`SPELL_MODELS`(et5·kiwi 가 든 폴더)·`SPELL_HISTORY`(기록 파일)로 지정한다.
 `SPELL_MODES=spelling` 이면 맞춤법 지적만, `SPELL_MODES=spacing` 이면 띄어쓰기 지적만 단다(기본 둘 다). 엔진(`spell-core`)이 `--modes` 를 아는 빌드(feat/spell-modes 이후)여야 한다.
+붙여 써도 되는 보조 용언 띄어쓰기(`해보세요→해 보세요`)는 늘 뺀다. `TYPESAFE_API_KEY` 가 있으면 남은 지적을 Jev 에 묻고 확률이 `JEV_MIN`(기본 0.7) 미만이면 뺀다. 키가 없거나 Jev 가 실패하면 엔진 결과대로 단다. Jev 에는 엔진이 지적한 메시지 글만 가고, 지적이 없는 메시지는 보내지 않는다.
 
 **기록·오탐**: 답글을 단 메시지는 `~/Library/Application Support/spell-alarm/slack-history.tsv` 에 한 줄 남는다(spell-alarm `history.tsv` 와 같은 형식, 앱 칸 `slack`, 최근 1000줄, 맥 밖으로 보내지 않음). 봇 답글에 ❌(`:x:`) 반응을 달면 그 줄이 `오탐` 이 되고, 오탐인 `틀린 말→고친 말` 짝은 다음부터 답글에서 빠진다. 다시 판정해 보려면 `spell-core history-eval <slack-history.tsv> --et5 … --kiwi …` (결과 `history-eval.tsv` 는 같은 폴더에 써서 앱 쪽 결과를 덮는다).
 반응을 받으려면 슬랙 앱에 권한 `reactions:read`·이벤트 `reaction_added` 가 있어야 한다(위 1절 YAML 에 들어 있음). 예전에 만든 앱이면 둘을 더하고 다시 설치한다.

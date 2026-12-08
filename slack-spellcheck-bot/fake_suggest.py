@@ -3,7 +3,7 @@ argv[2]: ok | die(첫 줄에서 끝남) | hang(답하지 않음)"""
 import sys
 import time
 
-FIXES = {"됬다": "됐다", "안되요": "안 돼요", "몇일": "며칠"}
+FIXES = {"됬다": "됐다", "안되요": "안 돼요", "몇일": "며칠", "해보세요": "해 보세요", "할수있다": "할 수 있다"}
 seen, mode = sys.argv[1], sys.argv[2]
 for line in sys.stdin:
     with open(seen, "a", encoding="utf-8") as f:
