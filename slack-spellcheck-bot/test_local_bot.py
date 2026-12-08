@@ -25,6 +25,13 @@ class FakeSlack:
         return {"messages": [{"ts": "100.000", "text": "스레드 부모"}] + later}
 
 
+@pytest.fixture(autouse=True)
+def default_modes(tmp_path, monkeypatch):
+    """이 맥의 실제 앱 설정(modes.txt)·환경 변수에 테스트가 흔들리지 않게 둘 다 켠 상태로 시작한다."""
+    monkeypatch.delenv("SPELL_MODES", raising=False)
+    monkeypatch.setattr(local_bot, "MODES_FILE", tmp_path / "no-modes.txt")
+
+
 @pytest.fixture
 def engine(tmp_path, request):
     mode = getattr(request, "param", "ok")
@@ -55,7 +62,7 @@ def test_reply_on_typo(engine):
     assert len(slack.posts) == 1
     post = slack.posts[0]
     assert post["channel"] == "C1" and post["thread_ts"] == "111.222"
-    assert "`됬다` → `됐다`" in post["text"] and "`안되요` → `안 돼요`" in post["text"]
+    assert "`됬다` → `됐다`" in post["text"] and "`안되요` → `안돼요`" in post["text"] and "`안돼요` → `안 돼요`" in post["text"]  # 섞인 지적은 두 묶음(slack-reply-sections T-02)
     assert lines_seen(engine) == ["오늘 회의 됬다 안되요"]
 
 
@@ -83,7 +90,7 @@ def test_multiline_one_reply(engine):
     text = "<@U1> 오늘 회의 됬다\n```몇일 안되요```\n\n<https://x.com/a> 내일은 안되요"
     slack = run({**EVENT, "text": text}, engine)
     assert len(slack.posts) == 1
-    assert "`됬다` → `됐다`" in slack.posts[0]["text"] and "`안되요` → `안 돼요`" in slack.posts[0]["text"]
+    assert "`됬다` → `됐다`" in slack.posts[0]["text"] and "`안되요` → `안돼요`" in slack.posts[0]["text"]
     assert "몇일" not in slack.posts[0]["text"]
     assert lines_seen(engine) == ["오늘 회의 됬다", "내일은 안되요"]
 
@@ -165,7 +172,7 @@ def test_false_alarm_pairs_suppressed(engine, tmp_path):
     slack = run({**EVENT, "text": "어제 회의 됬다 안되요 몇일"}, engine, history)
     assert len(slack.posts) == 1
     text = slack.posts[0]["text"]
-    assert "됬다" not in text and "`안되요` → `안 돼요`" in text and "`몇일` → `며칠`" in text
+    assert "됬다" not in text and "`안되요` → `안돼요`" in text and "`몇일` → `며칠`" in text
     assert run({**EVENT, "text": "어제 회의는 됬다"}, engine, history).posts == []
 
 
@@ -186,3 +193,42 @@ def test_engine_cmd_passes_modes():
     base = engine_cmd(Path("/sc"), Path("/m"), {})
     assert base == ["/sc", "suggest", "--et5", "/m/et5", "--kiwi", "/m/kiwi"]
     assert engine_cmd(Path("/sc"), Path("/m"), {"SPELL_MODES": "spelling"}) == base + ["--modes", "spelling"]
+
+
+def test_reply_split_spelling_and_spacing():
+    """[task:slack-reply-sections:T-01] 답글이 맞춤법·띄어쓰기 묶음으로 나뉘고 빈 묶음은 안 보인다."""
+    both = local_bot.format_reply([("됬다", "됐다"), ("보내드리겠습니다", "보내 드리겠습니다")])
+    assert both.index("✏️ 맞춤법") < both.index("됬다") < both.index("␣ 띄어쓰기") < both.index("보내드리겠습니다")
+    only = local_bot.format_reply([("됬다", "됐다")])
+    assert "✏️ 맞춤법" in only and "띄어쓰기" not in only
+
+
+def test_mixed_fix_goes_to_both_sections():
+    """[task:slack-reply-sections:T-02] 오타와 띄어쓰기가 섞인 지적은 두 묶음에 나눠 보인다."""
+    assert local_bot.sections([("됬을거야", "됐을 거야")]) == ([("됬을거야", "됐을거야")], [("됐을거야", "됐을 거야")])
+
+
+def test_false_alarm_and_history_unchanged(engine, tmp_path, monkeypatch):
+    """[task:slack-reply-sections:T-03] 기록은 엔진 지적 그대로 남고, ❌ 오탐 짝은 다음부터 빠진다."""
+    monkeypatch.delenv("SPELL_MODES", raising=False)
+    monkeypatch.setattr(local_bot, "MODES_FILE", tmp_path / "none.txt")
+    history = tmp_path / "h.tsv"
+    run(EVENT, engine, history)
+    assert rows(history)[-1][3] == "됬다→됐다 / 안되요→안 돼요"
+    local_bot.mark_false_alarm(history, rows(history)[-1][2])
+    slack = run({**EVENT, "ts": "111.333", "text": "몇일 됬다"}, engine, history)
+    assert "몇일" in slack.posts[0]["text"] and "됬다" not in slack.posts[0]["text"]
+
+
+def test_bot_follows_app_modes(engine, tmp_path, monkeypatch):
+    """[task:slack-reply-sections:T-05] 앱 메뉴 설정(modes.txt)을 메시지마다 따르고, SPELL_MODES 가 우선한다."""
+    monkeypatch.delenv("SPELL_MODES", raising=False)
+    modes = tmp_path / "modes.txt"
+    monkeypatch.setattr(local_bot, "MODES_FILE", modes)
+    modes.write_text("spelling\n", encoding="utf-8")
+    text = run(EVENT, engine).posts[0]["text"]
+    assert "됐다" in text and "띄어쓰기" not in text and "안 돼요" not in text  # 안되요→안 돼요 의 띄어쓰기 몫은 빠지고 안돼요만
+    modes.write_text("spacing\n", encoding="utf-8")
+    assert run({**EVENT, "text": "됬다"}, engine).posts == []  # 꺼진 묶음만 있으면 답글 없음
+    monkeypatch.setenv("SPELL_MODES", "spelling")
+    assert run({**EVENT, "text": "됬다"}, engine).posts != []

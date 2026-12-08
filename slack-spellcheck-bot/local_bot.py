@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SPELL_CORE = ROOT / "spell-alarm" / "core" / "target" / "release" / "spell-core"
 DATA_DIR = Path.home() / "Library" / "Application Support" / "spell-alarm"
 DEFAULT_MODELS = DATA_DIR / "models"
+MODES_FILE = DATA_DIR / "modes.txt"  # spell-alarm 앱 메뉴의 맞춤법·띄어쓰기 지적 설정(켠 것만, 예: "spelling")
 DEFAULT_HISTORY = DATA_DIR / "slack-history.tsv"  # spell-alarm 의 history.tsv 와 같은 형식, 파일만 따로(앱과 동시에 고쳐 쓰지 않게)
 MIN_CHARS = 2  # 공백 제외 이보다 짧으면 판정하지 않는다(bot.py 는 5). `외않됀데` 같은 짧은 오타도 잡으려고
 ENGINE_TIMEOUT = 20.0  # 첫 줄은 모델을 불러오느라 1~2초 걸린다
@@ -91,9 +92,50 @@ def message_lines(text: str) -> list[str]:
     return [s.strip() for l in CODE_OR_URL.sub("", text).splitlines() for s in re.split(r"[.?!]", l) if s.strip()]
 
 
-def format_reply(fixes: list[tuple[str, str]]) -> str:
+def current_modes() -> set[str]:
+    """켠 지적 종류. SPELL_MODES 가 있으면 그것, 없으면 앱 메뉴 설정 파일, 그것도 없으면 둘 다."""
+    raw = os.environ.get("SPELL_MODES")
+    if raw is None:
+        try:
+            raw = MODES_FILE.read_text(encoding="utf-8")
+        except OSError:
+            raw = "spelling,spacing"
+    return {m.strip() for m in raw.split(",") if m.strip()}
+
+
+def _bare(s: str) -> str:
+    return "".join(s.split())
+
+
+def _respace(wrong: str, fixed: str) -> str:
+    """고친 말 글자를 틀린 말의 띄어쓰기대로 다시 놓는다(공백 뺀 글자 수가 다르면 그대로)."""
+    if len(_bare(wrong)) != len(_bare(fixed)):
+        return fixed
+    chars = iter(_bare(fixed))
+    return "".join(c if c.isspace() else next(chars) for c in wrong)
+
+
+def sections(fixes: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """(맞춤법, 띄어쓰기). 공백만 다르면 띄어쓰기, 섞이면 오타 몫(원래 띄어쓰기)과 띄어쓰기 몫으로 나눈다."""
+    spelling, spacing = [], []
+    for w, f in fixes:
+        if _bare(w) == _bare(f):
+            spacing.append((w, f))
+            continue
+        r = _respace(w, f)
+        spelling.append((w, r))
+        if r != f:
+            spacing.append((r, f))
+    return spelling, spacing
+
+
+def format_reply(fixes: list[tuple[str, str]], modes: set[str] = frozenset({"spelling", "spacing"})) -> str:
+    """켠 묶음만, 지적이 있는 묶음만. 보일 게 없으면 빈 글."""
     e = slack_escape
-    return "✏️ 맞춤법 확인\n" + "\n".join(f"• `{e(w)}` → `{e(r)}`" for w, r in fixes)
+    spelling, spacing = sections(fixes)
+    parts = [(title, items) for title, items, mode in [("✏️ 맞춤법", spelling, "spelling"), ("␣ 띄어쓰기", spacing, "spacing")]
+             if items and mode in modes]
+    return "\n".join(title + "\n" + "\n".join(f"• `{e(w)}` → `{e(r)}`" for w, r in items) for title, items in parts)
 
 
 # --- 기록(slack-history.tsv): 답글을 단 메시지만, 이 맥 안에만 남긴다 ---
@@ -175,13 +217,14 @@ def handle_message(event: dict, slack, engine: Engine, history: Path | None = No
         return
     hidden = false_alarms(history) if history else set()
     fixes = [f for f in dict.fromkeys(found) if f not in hidden]  # 같은 지적은 한 번만, 오탐 짝은 빼고
-    if not fixes:
+    text = format_reply(fixes, current_modes())  # 앱 메뉴에서 끈 묶음은 메시지마다 다시 읽어 뺀다
+    if not text:
         return
     sentence = " ".join(lines)
     slack.chat_postMessage(
         channel=event["channel"],
         thread_ts=event.get("thread_ts") or event["ts"],
-        text=format_reply(fixes),
+        text=text,
         # ❌ 반응 때 어느 기록 줄인지 찾으려고 판정한 문장을 답글에 실어 둔다(원래 메시지가 스레드 안이거나 편집돼도 맞게)
         metadata={"event_type": REPLY_EVENT, "event_payload": {"sentence": sentence}},
     )
