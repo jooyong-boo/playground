@@ -12,6 +12,7 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 from bench.prefilter import prefilter
+from train.rewrite import is_rewrite
 
 DICT_PATH = Path.home() / ".cache/spell-alarm/dict/ko"
 MODEL_GLOB = str(Path.home() / ".cache/huggingface/hub/models--hueyjeong--et5-typos-corrector-onnx-q8/snapshots/*")
@@ -120,9 +121,8 @@ def normalize(text: str) -> str:
 
 
 def et5_check(text: str, correct=None, drop_rewrites: bool = True) -> bool:
-    """거른 글을 교정해 보고, 문장부호를 뺀 결과가 다르면 오류. 다른 말로 바꿔 쓴 교정은 버린다(spell-core 와 같다)."""
-    from train.rewrite import is_rewrite
-
+    """거른 글을 교정해 보고, 문장부호를 뺀 결과가 다르면 오류. 다른 말로 바꿔 쓴 교정은 버린다(spell-core 와 같다).
+    b855d89 부터 기본으로 거름망을 거치므로 bench/run*.py 의 et5 행은 그 전 RESULT*.md 와 숫자가 다를 수 있다."""
     text = prefilter(text)
     if not text:
         return False

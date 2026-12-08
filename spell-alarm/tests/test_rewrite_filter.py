@@ -9,7 +9,7 @@ from train.rewrite import is_rewrite
 CORE = Path(__file__).parent.parent / "core"
 BIN = CORE / "target" / "release" / "spell-core"
 ENGINE = ["--et5", str(evaluate.ORIG_DIR), "--kiwi", str(evaluate.KIWI_DIR)]
-# 판별기 경계 사례: 자모 차이 1·2·3, 띄어쓰기만, 문장부호만, 영문
+# 판별기 경계 사례: 짧은 자모 차이, 띄어쓰기만, 문장부호만, 영문 (폭 2·3 은 REWRITES·FIXES 가 다룬다)
 EDGES = [("가", "각"), ("가", "갃"), ("가나", "다라"), ("할 수 있다", "할수있다"), ("그래", "그래?"), ("abc", "abd"),
          ("오늘 회의 했어", "오늘 회의했어요"), ("문안하게", "무난하게"), ("뵈요", "봬요"), ("할 지", "할지")]
 
@@ -32,7 +32,7 @@ def test_suggest_drops_rewrites_keeps_typos():
     """[task:et5-rewrite-filter:T-02] suggest 가 바꿔 쓰기 지적은 내지 않고 진짜 오타 지적은 낸다."""
     rewrite1, rewrite2, typo = _run("suggest", *ENGINE, text="뷁이네\n않고쳐줘요\n어제 회의 됬다고 했잖아\n")
     # 거름망 전 엔진은 뷁이네→튼이네, 않고쳐줘요→안 하고 쳐줘요. 바꿔 쓰기를 버리면 Kiwi 의 진짜 교정(안고쳐줘요)은 남아도 된다
-    assert "튼이네" not in rewrite1 and "안 하고" not in rewrite2
+    assert rewrite1 == "" and "안 하고" not in rewrite2
     assert "됐" in typo
 
 

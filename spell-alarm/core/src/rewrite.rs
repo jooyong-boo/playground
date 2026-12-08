@@ -3,7 +3,8 @@
 
 const MAX_SPAN: usize = 2; // 됬→됐·몇일→며칠·금새→금세 는 1~2 자모, 확인할께요→알게요·뷁→즌 은 그보다 길다
 
-/// 한글 음절을 초·중·종성으로 푼다(유니코드 NFD 와 같다). 다른 글자는 그대로.
+/// 한글 음절을 초·중·종성으로 푼다(한글은 유니코드 NFD 와 같다).
+/// ponytail: 한글 외 결합 문자(é 등)는 풀지 않아 Python NFD 와 판정이 갈릴 수 있다. 한국어 채팅이라 무시
 fn jamo(text: &str) -> Vec<char> {
     let trimmed = text.trim_end_matches(['.', '?', '!', ' ']);
     let mut out = Vec::new();
