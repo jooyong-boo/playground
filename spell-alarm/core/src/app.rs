@@ -19,6 +19,7 @@ struct Shell {
     ui: Overlay,
     data: PathBuf,
     state: State,
+    modes: crate::modes::Modes,
 }
 
 impl Shell {
@@ -32,7 +33,7 @@ impl Shell {
         let score = study::score(&self.data, &today);
         let s = &self.state;
         let warn = matches!(s.status, Status::NeedPermission | Status::ApplyFailed | Status::Error(_));
-        self.ui.set_menu(&tray::menu_items(s.on, score, &s.status), warn);
+        self.ui.set_menu(&tray::menu_items(s.on, self.modes, score, &s.status), warn);
     }
 
     fn open(&mut self, path: &Path) {
@@ -50,6 +51,14 @@ impl Shell {
         match self.ui.pump(wait)? {
             Action::Menu(Command::Toggle) => {
                 self.state = self.state.toggle();
+                self.refresh();
+                None
+            }
+            Action::Menu(c @ (Command::Spelling | Command::Spacing)) => {
+                self.modes = tray::flip(self.modes, c == Command::Spelling);
+                if self.modes.save(&self.data).is_err() {
+                    self.state = self.state.saved(false);
+                }
                 self.refresh();
                 None
             }
@@ -110,7 +119,8 @@ fn download(shell: &mut Shell, dir: &Path) -> Res<bool> {
 pub fn run() -> Res<()> {
     let ui = Overlay::new()?;
     let data = history::data_dir().ok_or("홈 폴더를 알 수 없음")?;
-    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false } };
+    let modes = crate::modes::Modes::load(&data);
+    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false }, modes };
     shell.refresh();
     let result = match start(&mut shell) {
         Ok(Some(engine)) => watch(&mut shell, engine),
@@ -197,6 +207,7 @@ fn watch(shell: &mut Shell, engine: Engine) -> Res<()> {
             let (word, area) = uia.locate(needle);
             ui.show(items, word, area);
         };
+        checker.modes = shell.modes; // 메뉴에서 바꾼 지적 종류를 바로 따른다
         let judged = watcher.observe(now, field);
         let result = checker.review_all(&judged);
         if let Ok(found) = &result {

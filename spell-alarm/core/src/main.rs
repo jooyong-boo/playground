@@ -20,6 +20,7 @@ mod fetch;
 mod hint;
 mod history;
 mod kiwi;
+mod modes;
 #[cfg(target_os = "macos")]
 mod overlay_mac;
 #[cfg(windows)]
@@ -76,11 +77,12 @@ fn max_rss_mb() -> f64 {
 struct Checker {
     kiwi: kiwi::Kiwi,
     et5: et5::Et5,
+    modes: modes::Modes,
 }
 
 impl Checker {
     fn load(et5_dir: &str, kiwi_dir: &str) -> Res<Self> {
-        let mut checker = Self { kiwi: kiwi::Kiwi::load(kiwi_dir)?, et5: et5::Et5::load(et5_dir)? };
+        let mut checker = Self { kiwi: kiwi::Kiwi::load(kiwi_dir)?, et5: et5::Et5::load(et5_dir)?, modes: modes::Modes::default() };
         checker.check(WARMUP)?;
         Ok(checker)
     }
@@ -88,10 +90,15 @@ impl Checker {
     fn from_args(args: &[String]) -> Res<Self> {
         let et5_dir = arg(args, "--et5").ok_or("--et5 폴더가 필요함")?;
         let kiwi_dir = arg(args, "--kiwi").ok_or("--kiwi 폴더가 필요함")?;
-        Self::load(&et5_dir, &kiwi_dir)
+        let mut checker = Self::load(&et5_dir, &kiwi_dir)?;
+        checker.modes = arg(args, "--modes").map_or_else(modes::Modes::default, |m| modes::Modes::parse(&m));
+        Ok(checker)
     }
 
     fn check(&mut self, raw: &str) -> Res<bool> {
+        if !self.modes.all() {
+            return Ok(self.review(raw)?.is_some()); // 꺼진 종류가 있으면 지적 단위로 가른다
+        }
         let text = prefilter::prefilter(raw);
         if text.is_empty() {
             return Ok(false);
@@ -121,7 +128,7 @@ impl Checker {
             }
             hint::kiwi_fixes(&text, &typos)
         };
-        let items = hint::changed(items);
+        let items = self.modes.keep(hint::changed(items));
         Ok((!items.is_empty()).then_some(items))
     }
 
@@ -411,6 +418,8 @@ fn menu_cmd(args: &[String]) -> Res<()> {
     let before = matches!(status, tray::Status::Loading | tray::Status::Downloading { .. } | tray::Status::NeedPermission);
     let started = !before && !args.iter().any(|a| a == "--start-failed");
     let mut state = tray::State { on, status, started };
+    let data = Path::new(&args[2]);
+    let mut modes = modes::Modes::load(data);
     for event in arg(args, "--events").unwrap_or_default().split(',').filter(|e| !e.is_empty()) {
         state = match event {
             "toggle" => state.toggle(),
@@ -418,11 +427,16 @@ fn menu_cmd(args: &[String]) -> Res<()> {
             "judged" => state.judged(),
             "save-fail" => state.saved(false),
             "save-ok" => state.saved(true),
+            "spelling" | "spacing" => {
+                modes = tray::flip(modes, event == "spelling");
+                modes.save(data)?;
+                state
+            }
             _ => return Err(format!("알 수 없는 사건: {event}").into()),
         };
     }
-    let score = study::score(Path::new(&args[2]), &args[3]);
-    tray::menu_items(state.on, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
+    let score = study::score(data, &args[3]);
+    tray::menu_items(state.on, modes, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
     Ok(())
 }
 
@@ -453,6 +467,12 @@ fn main() -> ExitCode {
         Some("fetch") => fetch_cmd(&args),
         Some("suggest") => suggest_cmd(&args),
         Some("rewrite") => rewrite_cmd(),
+        Some("kind") => std::io::stdin().lock().lines().try_for_each(|l| {
+            let l = l?;
+            let (w, f) = l.split_once('\t').ok_or("입력 줄 형식이 틀림 (틀린 말\t고친 말)")?;
+            println!("{}", if modes::is_spacing(w, f) { "spacing" } else { "spelling" });
+            Ok(())
+        }),
         Some("place") => place_cmd(&args),
         Some("bubble") => {
             let items: Vec<(String, String)> = std::io::stdin()
