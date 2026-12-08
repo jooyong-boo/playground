@@ -1,0 +1,30 @@
+[
+  {
+    "name": "AI Hub 인터페이스(자판/음성)별 고빈도 오류 교정 데이터 · 맞춤법오류",
+    "url": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71560",
+    "license": "aihub",
+    "format": "gec",
+    "path": "71560/**/TL_맞춤법오류.zip"
+  },
+  {
+    "name": "AI Hub 인터페이스(자판/음성)별 고빈도 오류 교정 데이터 · 오탈자",
+    "url": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71560",
+    "license": "aihub",
+    "format": "gec",
+    "path": "71560/**/TL_오탈자.zip"
+  },
+  {
+    "name": "AI Hub 인터페이스(자판/음성)별 고빈도 오류 교정 데이터 · 자주틀리는맞춤법오류",
+    "url": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71560",
+    "license": "aihub",
+    "format": "gec",
+    "path": "71560/**/TL_자주틀리는맞춤법오류.zip"
+  },
+  {
+    "name": "AI Hub 자연어 분석 후처리용 과교정 검증 데이터 · 철자·맞춤법(_1)",
+    "url": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71477",
+    "license": "aihub",
+    "format": "parallel",
+    "path": "71477/**/TL_TX_*_1.zip"
+  }
+]

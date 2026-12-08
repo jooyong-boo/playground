@@ -53,7 +53,14 @@ def export(hf_dir: Path = finetune.HF_OUT, out: Path = evaluate.FT_DIR) -> None:
             quantize_dynamic(src, out / "onnx" / f"{name}_model_quantized.onnx", weight_type=QuantType.QInt8)
     # 토크나이저는 학습으로 바뀌지 않는다. 원본 ONNX 폴더의 것을 그대로 쓴다(j5ng 토크나이저와 id 가 같음을 확인함)
     shutil.copy(evaluate.ORIG_DIR / "tokenizer.json", out / "tokenizer.json")
-    shutil.copy(hf_dir / "train.tsv", out / "train.tsv")
+    shutil.copy(hf_dir / "train.tsv", out / "train.tsv")  # AI Hub 쌍(train_aihub.tsv)은 옮기지 않는다
+    (out / "NOTICE.txt").write_text(NOTICE, encoding="utf-8")
+
+
+NOTICE = """이 모델은 j5ng/et5-typos-corrector(Apache-2.0)를 더 학습한 것이다.
+학습에 AI 허브(aihub.or.kr)의 「인터페이스(자판/음성)별 고빈도 오류 교정 데이터」, 「자연어 분석 후처리용 과교정 검증 데이터」를 썼다.
+이 데이터는 과학기술정보통신부와 한국지능정보사회진흥원의 「지능정보산업 인프라 조성」 사업의 일환으로 구축되었다.
+"""
 
 
 if __name__ == "__main__":

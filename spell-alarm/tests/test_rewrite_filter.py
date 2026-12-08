@@ -36,8 +36,9 @@ def test_suggest_drops_rewrites_keeps_typos():
     assert "됐" in typo
 
 
-def _judge(sentences: list[str]) -> list[bool]:
-    lines = _run("judge", *ENGINE, text="".join(s + "\n" for s in sentences))
+def _judge(sentences: list[str], et5=evaluate.ORIG_DIR) -> list[bool]:
+    engine = ["--et5", str(et5), "--kiwi", str(evaluate.KIWI_DIR)]
+    lines = _run("judge", *engine, text="".join(s + "\n" for s in sentences))
     return [l.split("\t")[0] == "1" for l in lines if not l.startswith("rss_mb")]
 
 

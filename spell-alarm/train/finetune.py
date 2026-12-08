@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from train import data, noise
+from train import aihub, data, noise
 from train.rewrite import is_rewrite
 
 BASE_MODEL = "j5ng/et5-typos-corrector"
@@ -22,6 +22,7 @@ MAX_LEN = 64
 BATCH = 32
 LR = 3e-5  # 원래 교정 실력을 덜 잊게 작게
 CLEAN_PER_NOISY = 1  # 오타 쌍 하나에 그대로 두기만 있는 문장 몇 개를 섞을지
+AIHUB_FIXES = 20000  # AI Hub 교정 쌍 수. 같은 수만큼 고친 문장 그대로 두기 쌍을 더한다
 TARGET_END = "."  # 원본 모델은 답 끝에 늘 마침표를 붙인다(판정은 문장부호를 빼고 비교). 형식을 바꿔 가르치지 않게 맞춘다
 
 
@@ -74,6 +75,13 @@ def training_pairs() -> list[tuple[str, str]]:
     return pairs
 
 
+def aihub_pairs() -> list[tuple[str, str]]:
+    """AI Hub 교정 쌍 + 그 고친 문장을 그대로 두는 쌍. 보류 세트·벤치 문장은 뺀다."""
+    exclude = set(data.read_holdout()) | set(data.bench_sentences())
+    fixes = aihub.fix_pairs(AIHUB_FIXES, exclude)
+    return fixes + [(cor, cor) for _, cor in fixes]
+
+
 def train(pairs: list[tuple[str, str]], max_steps: int | None) -> None:
     import torch
     from transformers import AutoTokenizer, T5ForConditionalGeneration
@@ -112,8 +120,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--steps", type=int)
     args = ap.parse_args()
-    pairs = training_pairs()
-    print(f"쌍 {len(pairs)}개 (원문과 정답이 다른 쌍 {sum(s != t for s, t in pairs)}개)", flush=True)
+    own, hub = training_pairs(), aihub_pairs()
+    pairs = own + hub
+    random.Random(data.SEED).shuffle(pairs)
+    print(f"쌍 {len(pairs)}개 (AI Hub {len(hub)}개, 원문과 정답이 다른 쌍 {sum(s != t for s, t in pairs)}개)", flush=True)
     HF_OUT.mkdir(parents=True, exist_ok=True)
-    (HF_OUT / "train.tsv").write_text("".join(f"{s}\t{t}\n" for s, t in pairs), encoding="utf-8")
+    (HF_OUT / "train.tsv").write_text("".join(f"{s}\t{t}\n" for s, t in own), encoding="utf-8")
+    # AI Hub 원문은 이 맥 안(HF_OUT)에만 둔다. export 는 train.tsv 만 모델 폴더로 옮긴다
+    (HF_OUT / "train_aihub.tsv").write_text("".join(f"{s}\t{t}\n" for s, t in hub), encoding="utf-8")
     train(pairs, args.steps)

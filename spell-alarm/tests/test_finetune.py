@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from train import data, evaluate, finetune, noise
+from tests.test_rewrite_filter import _judge
+from train import aihub, data, evaluate, finetune, noise
 
 ROOT = Path(__file__).parent.parent
 CORE = ROOT / "core"
@@ -91,3 +92,32 @@ def test_original_model_kept_and_switchable():
     assert _digest(evaluate.FT_DIR) != _digest(evaluate.ORIG_DIR)
     out = subprocess.run(["cargo", "test", "-q", "et5_dir"], cwd=CORE, capture_output=True, text=True)
     assert out.returncode == 0 and "1 passed" in out.stdout, out.stdout + out.stderr
+
+
+def test_holdout_beats_filter_baseline():
+    """[task:et5-finetune:T-08] 보류 세트를 spell-core judge 로 잴 때 새 모델 오탐률이 원본+거름망(18.8%)보다 낮다."""
+    holdout = data.read_holdout()
+    rate = sum(_judge(holdout, evaluate.FT_DIR)) / len(holdout)
+    assert rate < 0.188, rate
+
+
+def test_bench_beats_filter_baseline():
+    """[task:et5-finetune:T-09] spell-core judge 벤치: 새 모델 오탐 0%, 문맥 ≥68%, 전체 ≥76%."""
+    wrong, ok, context = evaluate._fixtures()
+    flagged = dict(zip(wrong + ok, _judge(wrong + ok, evaluate.FT_DIR)))
+    assert not any(flagged[s] for s in ok)
+    assert sum(flagged[s] for s in context) / len(context) >= 0.68
+    assert sum(flagged[s] for s in wrong) / len(wrong) >= 0.76
+
+
+def test_aihub_terms_kept():
+    """[task:et5-finetune:T-10] AI Hub 데이터는 라이선스 aihub 목록으로 읽고, 모델 폴더엔 원문 없이 출처 표시만 있다."""
+    entries = data.load_manifest(aihub.MANIFEST)
+    assert entries and all(e["license"] == "aihub" for e in entries)
+    used = {l.split("\t")[0] for l in (finetune.HF_OUT / "train_aihub.tsv").read_text(encoding="utf-8").splitlines()}
+    assert used
+    # 모델 폴더의 글 파일 줄·칸에 AI Hub 문장이 그대로 들어 있지 않다 (짧은 문장이 설명문 일부와 겹치는 건 원문 제공이 아니다)
+    cells = {c for p in evaluate.FT_DIR.glob("*") if p.is_file() and p.suffix in {".tsv", ".txt", ".md"}
+             for line in p.read_text(encoding="utf-8").splitlines() for c in line.split("\t")}
+    assert not used & cells
+    assert "한국지능정보사회진흥원" in (evaluate.FT_DIR / "NOTICE.txt").read_text(encoding="utf-8")

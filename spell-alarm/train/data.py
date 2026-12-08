@@ -67,11 +67,15 @@ def _usable(s: str) -> bool:
     return MIN_LEN <= len(s) <= MAX_LEN and bool(HANGUL.search(s)) and "http" not in s
 
 
+def bench_sentences() -> set[str]:
+    with FIXTURES.open(encoding="utf-8") as f:
+        return {r["text"] for r in csv.DictReader(f, delimiter="\t")}
+
+
 def sentence_pool(path: Path = MANIFEST) -> list[str]:
     """중복 없는 맞는 문장들. 벤치 문장은 빼고, Kiwi 가 오타로 보는 문장도 뺀다."""
     entries = load_manifest(path)  # 내려받기 전에 라이선스부터 거른다
-    with FIXTURES.open(encoding="utf-8") as f:
-        bench = {r["text"] for r in csv.DictReader(f, delimiter="\t")}
+    bench = bench_sentences()
     pool = dict.fromkeys(s for e in entries for row in fetch_rows(e) for s in _sentences(row)
                          if _usable(s) and s not in bench)
     return [s for s in pool if not kiwi_check(s)]
