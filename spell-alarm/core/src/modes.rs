@@ -45,6 +45,15 @@ fn split(wrong: &str, fixed: &str) -> Vec<(String, String)> {
     out
 }
 
+/// 고친 말 글자를 틀린 말의 띄어쓰기대로 다시 놓는다. 공백 뺀 글자 수가 다르면 그대로
+fn respace(wrong: &str, fixed: &str) -> String {
+    let mut chars = fixed.chars().filter(|c| !c.is_whitespace());
+    if wrong.chars().filter(|c| !c.is_whitespace()).count() != fixed.chars().filter(|c| !c.is_whitespace()).count() {
+        return fixed.into();
+    }
+    wrong.chars().map(|c| if c.is_whitespace() { c } else { chars.next().unwrap_or(c) }).collect()
+}
+
 impl Modes {
     pub fn parse(s: &str) -> Self {
         let on: Vec<&str> = s.split(',').map(str::trim).collect();
@@ -64,7 +73,10 @@ impl Modes {
         if self.all() {
             return items;
         }
-        items.into_iter().flat_map(|(w, f)| split(&w, &f)).filter(|(w, f)| if is_spacing(w, f) { self.spacing } else { self.spelling }).collect()
+        let items = items.into_iter().flat_map(|(w, f)| split(&w, &f));
+        let kept = items.filter(|(w, f)| if is_spacing(w, f) { self.spacing } else { self.spelling });
+        // 띄어쓰기를 끄면 맞춤법 지적의 띄어쓰기는 원문대로 둔다(됬을거야→됐을 거야 → 됐을거야)
+        kept.map(|(w, f)| if self.spacing { (w, f) } else { let f = respace(&w, &f); (w, f) }).collect()
     }
 
     pub fn load(dir: &Path) -> Self {

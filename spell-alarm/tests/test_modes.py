@@ -31,6 +31,8 @@ def test_engine_respects_modes():
     assert "할 수 있다" in both[0] and "됐다" in both[0]
     assert spelling == ["됬다→됐다", "됬다고→됐다고", ""]
     assert spacing == ["할수있다→할 수 있다", "", "할수있다→할 수 있다"]
+    # 한 어절에 오타와 띄어쓰기가 섞이면, 띄어쓰기를 끈 쪽은 원래 띄어쓰기를 둔 채 오타만 고친다
+    assert _run("suggest", *ENGINE, "--modes", "spelling", text="됬을거야\n몇일걸려\n") == ["됬을거야→됐을거야", "몇일걸려→며칠걸려"]
     judged = [l.split("\t")[0] for l in _run("judge", *ENGINE, "--modes", "spacing", text="됬다고 했잖아\n할수있다\n") if not l.startswith("rss")]
     assert judged == ["0", "1"]
 
