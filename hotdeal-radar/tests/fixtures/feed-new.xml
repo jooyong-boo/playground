@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>예시 핫딜 게시판 (fixture)</title>
+<item><guid>a-100</guid><title>[쿠팡] 예전 글 무선 이어폰 (29,000원/무료)</title><link>https://community.example/deal/100</link><description>구매 https://shop.example/p/100</description><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><guid>a-101</guid><title>[11번가] 예전 글 충전기 65W (19,900원/무료)</title><link>https://community.example/deal/101</link><description>구매 https://shop.example/p/101</description><pubDate>Tue, 08 Dec 2026 11:00:00 GMT</pubDate></item>
+<item><guid>a-201</guid><title>[쿠팡] 로지텍 MX Master 3S 무선 마우스 타임딜 (89,000원/무료)</title><link>https://community.example/deal/201?utm_source=rss</link><description>구매 https://shop.example/p/201?itemId=7&amp;utm_medium=x</description><pubDate>Wed, 09 Dec 2026 04:21:00 GMT</pubDate></item>
+<item><guid>a-202</guid><title>[11번가] 삼성 990 PRO 2TB 품절 (199,000원/무료)</title><link>https://community.example/deal/202</link><description>구매 https://shop.example/p/202</description><pubDate>Wed, 09 Dec 2026 04:22:00 GMT</pubDate></item>
+<item><guid>a-203</guid><title>[G마켓] 이름없는 텀블러 500ml (9,900원/무료)</title><link>https://community.example/deal/203</link><description>구매 https://shop.example/p/203</description></item>
+<item><guid>a-204</guid><title>[쿠팡] 삼성 T7 포터블 SSD 1TB (139,000원/무료)</title><link>https://community.example/deal/204</link><description>구매 https://shop.example/p/204</description><pubDate>Wed, 09 Dec 2026 04:23:00 GMT</pubDate></item>
+<item><guid>a-205</guid><title>[쿠팡] 필립스 전동칫솔 70% 할인 (99,000원/무료)</title><link>https://community.example/deal/205</link><description>구매 https://shop.example/p/205</description><pubDate>Wed, 09 Dec 2026 04:24:00 GMT</pubDate></item>
+<item><guid>a-206</guid><title>[쿠팡] 로지텍 K380 블루투스 키보드 (35,000원/무료)</title><link>https://community.example/deal/206</link><description>구매 https://shop.example/p/206</description><pubDate>Wed, 09 Dec 2026 04:25:00 GMT</pubDate></item>
+<item><guid>a-207</guid><title>[쿠팡] 앤커 보조배터리 20000mAh 타임딜 (19,000원/무료)</title><link>https://community.example/deal/207</link><description>구매 링크 없음</description><pubDate>Wed, 09 Dec 2026 04:26:00 GMT</pubDate></item>
+</channel></rss>

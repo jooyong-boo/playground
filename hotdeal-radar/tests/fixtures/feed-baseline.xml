@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>예시 핫딜 게시판 (fixture)</title>
+<item><guid>a-100</guid><title>[쿠팡] 예전 글 무선 이어폰 (29,000원/무료)</title><link>https://community.example/deal/100</link><description>구매 https://shop.example/p/100</description><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><guid>a-101</guid><title>[11번가] 예전 글 충전기 65W (19,900원/무료)</title><link>https://community.example/deal/101</link><description>구매 https://shop.example/p/101</description><pubDate>Tue, 08 Dec 2026 11:00:00 GMT</pubDate></item>
+</channel></rss>
