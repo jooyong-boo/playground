@@ -21,7 +21,7 @@ if (await exists(envFile)) process.loadEnvFile(envFile);
 let base = 'http://127.0.0.1:8787';
 try {
   const config = loadConfig(process.env);
-  base = `http://${config.HOST}:${config.PORT}`;
+  base = `http://${config.HOST.includes(':') ? `[${config.HOST}]` : config.HOST}:${config.PORT}`;
 } catch (error) {
   console.error(`설정 오류 — 기본 주소로 확인합니다: ${(error as Error).message}`);
 }

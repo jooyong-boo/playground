@@ -117,7 +117,8 @@ function recentItems(recent: TrayRecent[]): TrayItem[] {
   if (recent.length === 0) return [{ label: '최근 알림 없음', enabled: false }];
   return recent.slice(0, RECENT_SHOWN).map((deal) => {
     const label = deal.payable === null ? deal.title : `${deal.title} · ${deal.payable.toLocaleString('ko-KR')}원`;
-    return deal.url ? { label, url: deal.url } : { label, enabled: false };
+    // 글쓴이가 정한 주소라 file:·앱 전용 스킴은 열지 않는다.
+    return deal.url && /^https?:\/\//i.test(deal.url) ? { label, url: deal.url } : { label, enabled: false };
   });
 }
 

@@ -37,11 +37,15 @@ describe('메뉴바 메뉴', () => {
     const broken = trayMenu({
       installed: true,
       status: { sources: [{ id: 'ruliweb', enabled: false, state: 'blocked' }, { id: 'ppomppu', enabled: true, state: 'error' }, { id: 'x', enabled: true, state: 'ok' }] },
-      recent: [{ title: '링크 없음', payable: null, url: null }],
+      recent: [
+        { title: '링크 없음', payable: null, url: null },
+        { title: '파일 링크', payable: null, url: 'file:///System/Applications/Calculator.app' },
+      ],
       statusUrl,
     });
     expect(broken.title).toBe('핫딜 레이더: 오류 출처 2개');
     expect(broken.items).toContainEqual({ label: '링크 없음', enabled: false });
+    expect(broken.items).toContainEqual({ label: '파일 링크', enabled: false }); // http(s) 가 아니면 열지 않는다
 
     const off = trayMenu({ installed: true, status: null, recent: [], statusUrl });
     expect(off.title).toBe('핫딜 레이더: 꺼짐');

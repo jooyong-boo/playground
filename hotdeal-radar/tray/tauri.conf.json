@@ -3,7 +3,7 @@
   "productName": "Hotdeal Radar",
   "version": "0.1.0",
   "identifier": "local.hotdeal-radar.tray",
-  "build": { "frontendDist": "./dist" },
+  "build": { "frontendDist": "./web" },
   "app": { "windows": [], "security": { "csp": null } },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }
 }

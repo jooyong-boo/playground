@@ -3,14 +3,14 @@
 // 여기서는 그 JSON 을 메뉴로 그리고 누른 항목을 명령으로 돌려보내기만 한다.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{process::Command, sync::Mutex, thread, time::Duration};
+use std::{process::Command, thread, time::Duration};
 
 use serde::Deserialize;
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Manager, RunEvent, Wry,
+    AppHandle, RunEvent, Wry,
 };
 
 // 빌드할 때 pnpm app:build 가 넣는다. node 를 nvm 으로 바꾸면 앱을 다시 빌드한다.
@@ -19,7 +19,7 @@ const NODE: &str = env!("HOTDEAL_NODE");
 const TRAY_ID: &str = "main";
 const REFRESH: Duration = Duration::from_secs(30);
 
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Default)]
 struct Item {
     label: Option<String>,
     action: Option<String>,
@@ -33,8 +33,6 @@ struct TrayMenu {
     title: String,
     items: Vec<Item>,
 }
-
-struct Items(Mutex<Vec<Item>>);
 
 fn cli(args: &[&str]) -> Result<String, String> {
     let out = Command::new(NODE)
@@ -66,13 +64,19 @@ fn load() -> TrayMenu {
 fn build_menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     for (i, item) in items.iter().enumerate() {
+        // id 에 할 일을 담는다. 위치 번호를 쓰면 메뉴를 연 채 새로고침될 때 다른 항목이 실행된다.
+        let id = match (&item.action, &item.url) {
+            (Some(action), _) => format!("a:{action}"),
+            (None, Some(url)) => format!("u:{url}"),
+            _ => format!("n:{i}"),
+        };
         if item.separator == Some(true) {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
             continue;
         }
         let label = item.label.clone().unwrap_or_default();
         let enabled = item.enabled != Some(false);
-        menu.append(&MenuItem::with_id(app, i.to_string(), label, enabled, None::<&str>)?)?;
+        menu.append(&MenuItem::with_id(app, id, label, enabled, None::<&str>)?)?;
     }
     Ok(menu)
 }
@@ -86,19 +90,17 @@ fn refresh(app: &AppHandle) {
             let _ = tray.set_menu(Some(menu));
         }
         let _ = tray.set_tooltip(Some(&data.title));
-        *handle.state::<Items>().0.lock().unwrap() = data.items;
     });
 }
 
 fn on_click(app: &AppHandle, id: &str) {
-    let Ok(index) = id.parse::<usize>() else { return };
-    let item = app.state::<Items>().0.lock().unwrap().get(index).cloned();
-    let Some(item) = item else { return };
-    if let Some(url) = item.url {
-        let _ = Command::new("open").arg(url).spawn();
+    if let Some(url) = id.strip_prefix("u:") {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            let _ = Command::new("open").arg(url).spawn();
+        }
         return;
     }
-    match item.action.as_deref() {
+    match id.strip_prefix("a:") {
         Some("quit") => app.exit(0), // 수집 서비스는 launchd 가 돌리므로 그대로 둔다
         Some(action @ ("start" | "stop" | "install")) => {
             let action = action.to_string();
@@ -116,7 +118,6 @@ fn on_click(app: &AppHandle, id: &str) {
 
 fn main() {
     let app = tauri::Builder::default()
-        .manage(Items(Mutex::new(Vec::new())))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
