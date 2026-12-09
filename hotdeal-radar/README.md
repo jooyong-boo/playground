@@ -69,6 +69,19 @@ pnpm service:uninstall  # 서비스와 plist 만 지운다(DB·.env·로그는 �
 
 로그는 `data/service.log`. 비정상 종료하면 launchd 가 30초 간격으로 다시 띄운다. 설치한 node 경로를 plist 에 고정하므로 nvm 으로 node 버전을 바꾸면 `service:install` 을 다시 실행한다.
 
+## 7. 메뉴바 앱 (macOS, Tauri)
+
+```sh
+pnpm app:build   # tray/target/release/bundle/macos/Hotdeal Radar.app
+```
+
+빌드한 `.app` 을 열면 메뉴바에 아이콘이 뜬다(Dock 아이콘 없음). 메뉴는 30초마다 `node dist/service-cli.js tray` 결과로 다시 그린다.
+
+- 상태(정상 / 오류 출처 n개 / 꺼짐 / 설치 안 됨), 최근 알림 10건(누르면 구매 링크), 켜기·끄기, `/status` 열기, 앱 종료
+- 수집은 6절의 launchd 서비스가 한다. 앱을 꺼도 수집은 계속된다. 끄기는 다음 로그인 전까지 서비스를 내린다.
+- 빌드 때 이 폴더와 node 경로를 앱에 넣는다. 폴더를 옮기거나 nvm 으로 node 를 바꾸면 다시 빌드한다.
+- 직접 빌드한 앱은 서명 없이도 이 Mac 에서는 경고 없이 열린다. 다른 Mac 으로 옮기면 시스템 설정 → 개인정보 보호 및 보안 → "그래도 열기" 가 필요하다.
+
 ## 명령
 
 | 명령 | 하는 일 |
@@ -79,6 +92,7 @@ pnpm service:uninstall  # 서비스와 plist 만 지운다(DB·.env·로그는 �
 | `pnpm collect:once [--live]` | 켜진 출처를 한 번 수집·평가·알림 |
 | `pnpm notify:test` | 텔레그램 테스트 메시지 1건 |
 | `pnpm service:install` / `service:status` / `service:uninstall` | launchd 자동 실행 설치 / 상태 / 제거 |
+| `pnpm app:build` | 메뉴바 앱(.app) 빌드 |
 | `pnpm backup` | SQLite backup API 로 `BACKUP_DIR` 에 백업 |
 
 백업 복원: 서버를 멈추고 백업 파일을 `DATABASE_PATH` 로 복사한다. 실행 중인 DB 파일을 그냥 복사하지 않는다(WAL 이 빠진다).
