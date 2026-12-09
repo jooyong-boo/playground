@@ -59,6 +59,16 @@ curl -s 127.0.0.1:8787/status            # 출처별 상태, 알림 수
 2. `pnpm notify:test` 로 휴대폰에 테스트 메시지가 오는지 확인한다.
 3. `.env` 에서 `DRY_RUN=false` 로 바꾸고 다시 시작한다.
 
+## 6. 로그인 시 자동 실행 (macOS)
+
+```sh
+pnpm service:install    # 빌드 뒤 ~/Library/LaunchAgents/local.hotdeal-radar.plist 등록·실행
+pnpm service:status     # 등록 여부·pid·healthz
+pnpm service:uninstall  # 서비스와 plist 만 지운다(DB·.env·로그는 남김)
+```
+
+로그는 `data/service.log`. 비정상 종료하면 launchd 가 30초 간격으로 다시 띄운다. 설치한 node 경로를 plist 에 고정하므로 nvm 으로 node 버전을 바꾸면 `service:install` 을 다시 실행한다.
+
 ## 명령
 
 | 명령 | 하는 일 |
@@ -68,6 +78,7 @@ curl -s 127.0.0.1:8787/status            # 출처별 상태, 알림 수
 | `pnpm db:migrate` | DB 테이블 만들기(기동 때도 자동 적용) |
 | `pnpm collect:once [--live]` | 켜진 출처를 한 번 수집·평가·알림 |
 | `pnpm notify:test` | 텔레그램 테스트 메시지 1건 |
+| `pnpm service:install` / `service:status` / `service:uninstall` | launchd 자동 실행 설치 / 상태 / 제거 |
 | `pnpm backup` | SQLite backup API 로 `BACKUP_DIR` 에 백업 |
 
 백업 복원: 서버를 멈추고 백업 파일을 `DATABASE_PATH` 로 복사한다. 실행 중인 DB 파일을 그냥 복사하지 않는다(WAL 이 빠진다).
