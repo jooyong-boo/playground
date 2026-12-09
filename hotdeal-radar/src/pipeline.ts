@@ -227,7 +227,7 @@ function lastNotification(db: Db, productId: number) {
   const row = db
     .prepare(
       `SELECT id, deal_id, payable_amount FROM notification_outbox
-       WHERE product_id = ? AND state != 'failed' ORDER BY id DESC LIMIT 1`,
+       WHERE product_id = ? AND state NOT IN ('failed', 'expired') ORDER BY id DESC LIMIT 1`,
     )
     .get(productId) as { id: number; deal_id: number; payable_amount: number } | undefined;
   if (!row) return { last: null, outOfStockSinceLast: false };

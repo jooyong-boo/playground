@@ -113,7 +113,7 @@ describe('outbox', () => {
   it(`[task:hotdeal-radar-phase1:T-19] 승인과 outbox 생성은 한 트랜잭션이라 outbox 를 못 만들면 승인도 남지 않는다`, async () => {
     const url = 'https://community.example/rss';
     const pages = { [url]: fixture('feed-baseline.xml') };
-    const { ctx } = makeCtx({ ALERT_MIN_SCORE: '80' }, fakeHttp(pages)) // 1단계 fixture 는 80점 기준에서 승인 1건;
+    const { ctx } = makeCtx({ ALERT_MIN_SCORE: '80' }, fakeHttp(pages)); // 1단계 fixture 는 80점 기준에서 승인 1건
     seedFixtureHistory(ctx);
     const def = { id: 'rss-a', adapter: rssAdapter({ id: 'rss-a', url }) };
     await collectSource(ctx, def);

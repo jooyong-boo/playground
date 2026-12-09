@@ -21,7 +21,7 @@ async function oneQueuedAlert() {
   expect(new Set(states())).toEqual(new Set(['pending']));
   const sender = { send: vi.fn<Sender['send']>(async () => ({ kind: 'dry_run' as const })) };
   const at = (minutes: number) => (made.clock.t = new Date(NOW.getTime() + minutes * MINUTE));
-  return { ...made, sender, states, at };
+  return { ...made, pages, sender, states, at };
 }
 
 describe('늦은 알림 정리', () => {
@@ -43,6 +43,21 @@ describe('늦은 알림 정리', () => {
     custom.at(31);
     await processOutbox(custom.ctx, custom.sender);
     expect(custom.sender.send).not.toHaveBeenCalled();
+    expect(new Set(custom.states())).toEqual(new Set(['expired']));
+  });
+
+  it('만료된 알림은 받은 알림이 아니라서 같은 제품·같은 가격의 새 글을 막지 않는다', async () => {
+    const late = await oneQueuedAlert();
+    late.at(181);
+    await processOutbox(late.ctx, late.sender);
+    late.pages[RSS_URL] = fixture('feed-new.xml').replace(
+      '<item><guid>a-201</guid>',
+      '<item><guid>a-301</guid><title>[쿠팡] 로지텍 MX Master 3S 무선 마우스 타임딜 (89,000원/무료)</title><link>https://community.example/deal/301</link><description>구매 https://shop.example/p/201?itemId=7</description><pubDate>Wed, 09 Dec 2026 07:21:00 GMT</pubDate></item><item><guid>a-201</guid>',
+    );
+    await collectSource(late.ctx, rss);
+    await runPendingJobs(late.ctx);
+    const fresh = late.ctx.db.prepare(`SELECT reason, state FROM notification_outbox WHERE state = 'pending'`).all();
+    expect(fresh).toEqual([{ reason: 'new', state: 'pending' }]);
   });
 
   it('[task:hotdeal-radar-tuning:T-02] dry-run 미리보기는 오래된 알림을 보여 주지 않고 상태도 바꾸지 않는다', async () => {
