@@ -8,6 +8,8 @@ import type { Logger } from './log.js';
 import { collectSource, processOutbox, recoverOutbox, runPendingJobs, type Ctx, type SourceDef } from './pipeline.js';
 import { createDryRunSender, createTelegramSender, type Sender } from './telegram.js';
 
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
+
 export interface AppOptions {
   config: Config;
   log: Logger;
@@ -130,6 +132,18 @@ export function createApp(options: AppOptions): App {
     };
   }
 
+  const RECENT_LIMIT = 10;
+  function recent() {
+    const items = ctx.db
+      .prepare(
+        `SELECT o.id, p.title, o.payable_amount AS payable, d.purchase_url AS url, o.sent_at AS sentAt, o.state
+         FROM notification_outbox o JOIN deals d ON d.id = o.deal_id JOIN posts p ON p.id = d.post_id
+         WHERE o.state IN ('sent', 'dry_run') ORDER BY o.id DESC LIMIT ?`,
+      )
+      .all(RECENT_LIMIT);
+    return { items };
+  }
+
   return {
     ctx,
     runCycle,
@@ -138,8 +152,11 @@ export function createApp(options: AppOptions): App {
         const send = (code: number, body: unknown) =>
           res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
         try {
+          // 브라우저 DNS rebinding 으로 다른 사이트가 읽지 못하게 이 컴퓨터 이름으로 온 요청만 받는다.
+          if (!LOOPBACK_HOST.test(req.headers.host ?? '')) return send(403, { error: 'forbidden host' });
           if (req.method === 'GET' && req.url === '/healthz') return send(200, { ok: true });
           if (req.method === 'GET' && req.url === '/status') return send(200, status());
+          if (req.method === 'GET' && req.url === '/recent') return send(200, recent());
           send(404, { error: 'not found' });
         } catch (error) {
           log.error({ error }, '상태 API 오류');
