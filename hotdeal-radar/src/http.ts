@@ -2,7 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 
 export type HttpOutcome =
-  | { kind: 'ok'; status: number; body: string; finalUrl: string; etag?: string; lastModified?: string }
+  | { kind: 'ok'; status: number; body: string; finalUrl: string; contentType?: string; etag?: string; lastModified?: string }
   | { kind: 'not_modified' }
   | { kind: 'rate_limited'; retryAfterMs: number }
   | { kind: 'blocked'; reason: string }
@@ -30,14 +30,15 @@ export interface HttpClientOptions {
 const MAX_REDIRECTS = 5;
 const DEFAULT_RETRY_AFTER_MS = 60_000;
 const USER_AGENT = 'hotdeal-radar/0.1 (personal, low-rate)';
-const BLOCK_PAGE = /g-recaptcha|h-captcha|cf-chl|captcha|로봇이 아닙니다|로그인이 필요|login required/i;
 
 const blocked = new BlockList();
 for (const [net, prefix] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) blocked.addSubnet(net, prefix, 'ipv4');
-for (const [net, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) {
+for (const [net, prefix] of [
+  ['::', 96], ['::1', 128], ['64:ff9b::', 96], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
+] as const) {
   blocked.addSubnet(net, prefix, 'ipv6');
 }
 
@@ -160,12 +161,12 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       }
       const body = await readLimited(response, options.maxBytes);
       if (body === null) return { kind: 'error', error: 'too_large' };
-      if (BLOCK_PAGE.test(body)) return { kind: 'blocked', reason: 'CAPTCHA 또는 로그인 화면' };
       return {
         kind: 'ok',
         status: response.status,
         body,
         finalUrl: url.toString(),
+        contentType: response.headers.get('content-type') ?? undefined,
         etag: response.headers.get('etag') ?? undefined,
         lastModified: response.headers.get('last-modified') ?? undefined,
       };

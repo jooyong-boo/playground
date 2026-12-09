@@ -48,7 +48,11 @@ export function bundleQuantityOf(text: string): number {
 export function normalizeTitle(title: string): NormalizedTitle {
   const merchant = /^\s*\[([^\]]+)\]/.exec(title)?.[1]?.trim() ?? null;
   // 가격·배송 정보가 든 괄호와 판매처 대괄호는 제품 식별에서 뺀다.
-  const body = title.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*(?:원|무료|배송)[^)]*\)/g, ' ');
+  // 괄호 밖에 붙은 가격(“/ 5,200원”, “3380원”)도 빼야 출처마다 다른 제목 형식이 같은 제품으로 묶인다.
+  const body = title
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*(?:원|무료|배송)[^)]*\)/g, ' ')
+    .replace(/[\d,]*\d\s*원~?/g, ' ');
   const capacities = [...body.matchAll(CAPACITY)].map((m) => `${m[1]}${m[2]!.toLowerCase()}`);
   const bundleQuantity = bundleQuantityOf(body);
   const name = body

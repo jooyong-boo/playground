@@ -22,7 +22,7 @@ export interface PriceResult {
 }
 
 const CONDITIONAL_AMOUNT =
-  /(?:카드|쿠폰|할인|적립|캐시백|페이)[^/()]*?[\d,]*\d\s*원[^/()]*|[\d,]*\d\s*원\s*(?:카드|쿠폰|할인|적립|캐시백)[^/()]*/g;
+  /(?:카드|쿠폰|할인|적립|캐시백|페이|혜택)[^/()]*?[\d,]*\d\s*원[^/()]*|[\d,]*\d\s*원\s*(?:카드|쿠폰|할인|적립|캐시백)[^/()]*/g;
 
 const won = (text: string) => Number(text.replace(/,/g, ''));
 

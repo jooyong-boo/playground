@@ -2,13 +2,17 @@ import { readFileSync } from 'node:fs';
 import type { Config } from './config.js';
 import type { HttpClient, HttpOutcome } from './http.js';
 import type { SourceDef } from './pipeline.js';
-import { rssAdapter } from './sources.js';
+import { rssAdapter, ruliwebAdapter } from './sources.js';
 
-/**
- * 실제 출처 목록. docs/sources.md 에서 자동 수집 허용·주기를 확인한 출처만 여기에 넣는다.
- * 1단계에는 허용 확인된 출처가 없어 비어 있다.
- */
-export const LIVE_SOURCES: SourceDef[] = [];
+export const RULIWEB_RSS = 'https://bbs.ruliweb.com/market/board/1020/rss';
+export const PPOMPPU_RSS = 'https://www.ppomppu.co.kr/rss.php?id=ppomppu';
+
+/** 실제 출처 목록. docs/sources.md 에서 사용을 정한 출처만 넣는다. */
+export const LIVE_SOURCES: SourceDef[] = [
+  { id: 'ruliweb', adapter: ruliwebAdapter({ id: 'ruliweb', url: RULIWEB_RSS }) },
+  // 구매 링크를 얻을 수 없어(상세 페이지 403) 알림은 게이트에서 막힌다. 가격 관측과 같은 딜 묶기에만 쓰인다.
+  { id: 'ppomppu', adapter: rssAdapter({ id: 'ppomppu', url: PPOMPPU_RSS, descriptionLinks: false }) },
+];
 
 const FIXTURE_DIR = new URL('../tests/fixtures/', import.meta.url);
 

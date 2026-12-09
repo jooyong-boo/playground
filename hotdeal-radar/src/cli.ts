@@ -23,7 +23,7 @@ async function main(argv: string[]): Promise<void> {
       const sender = createSender(config, args.live, log);
       const { sources, http } = buildSources(config);
       if (sources.length === 0) log.warn('켜진 출처가 없다. docs/sources.md 확인 후 등록하거나 SOURCE_FIXTURES=true 로 시험한다');
-      const app = createApp({ config, log, sources, http, sender });
+      const app = createApp({ config, log, sources, http, sender, outboxMode: args.live ? 'consume' : 'preview' });
       await app.runCycle({ force: true });
       await app.stop();
       log.info({ live: args.live }, 'collect-once 완료');

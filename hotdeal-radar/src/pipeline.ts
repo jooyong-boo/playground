@@ -38,6 +38,8 @@ const later = (date: Date, ms: number) => new Date(date.getTime() + ms);
 const JITTER = 0.15;
 const MAX_BACKOFF_STEPS = 5;
 const HISTORY_WINDOW_MS = 180 * 86_400_000;
+// ponytail: 교차 게시된 같은 딜이 자기 가격과 비교되지 않게 최근 하루 관측은 뺀다. 딜 그룹 id 가 생기면 그걸로 바꾼다.
+const HISTORY_EXCLUDE_RECENT_MS = 86_400_000;
 const JOB_LEASE_MS = 60_000;
 const MAX_SEND_ATTEMPTS = 3;
 const EXCERPT_MAX = 200;
@@ -79,6 +81,8 @@ export async function collectSource(ctx: Ctx, def: SourceDef): Promise<CollectSu
   } catch (error) {
     result = { status: 'error', posts: [], error: (error as Error).message };
   }
+  const baseline = source.baselined_at === null;
+  if (result.status === 'ok' && !baseline) result = await withPurchaseLinks(ctx, def, result);
   const update = (fields: Record<string, string | number | null>) => {
     const keys = Object.keys(fields);
     ctx.db
@@ -120,7 +124,6 @@ export async function collectSource(ctx: Ctx, def: SourceDef): Promise<CollectSu
     return { status: 'parser_drift', inserted: 0, baseline: false };
   }
 
-  const baseline = source.baselined_at === null;
   const inserted = tx(ctx.db, () => {
     let count = 0;
     for (const post of result.posts) if (insertPost(ctx, post, baseline, now)) count += 1;
@@ -135,6 +138,31 @@ export async function collectSource(ctx: Ctx, def: SourceDef): Promise<CollectSu
   });
   ctx.log.info({ source: def.id, inserted, baseline }, baseline ? 'baseline 등록' : '수집');
   return { status: 'ok', inserted, baseline };
+}
+
+/**
+ * 구매 링크가 없는 새 글만 상세 페이지를 읽는다(이미 저장된 글·baseline 은 요청하지 않는다).
+ * 상세가 429·차단이면 남은 요청을 멈추고 그 결과를 출처 결과로 돌려준다. 이번 목록은 저장하지 않아 다음 주기에 다시 본다.
+ */
+async function withPurchaseLinks(ctx: Ctx, def: SourceDef, result: Extract<FetchResult, { status: 'ok' }>): Promise<FetchResult> {
+  const lookup = def.adapter.purchaseLink?.bind(def.adapter);
+  if (!lookup) return result;
+  const posts = result.posts;
+  const known = ctx.db.prepare(`SELECT 1 FROM posts WHERE source_id = ? AND external_id = ?`);
+  const filled: RawPost[] = [];
+  for (const post of posts) {
+    if (post.purchaseUrl || known.get(post.source, post.externalId)) {
+      filled.push(post);
+      continue;
+    }
+    const found = await lookup(post, ctx.http).catch((error: Error) => {
+      ctx.log.warn({ source: def.id, url: post.url, error: error.message }, '구매 링크 조회 실패');
+      return { url: null };
+    });
+    if ('status' in found) return found;
+    filled.push({ ...post, purchaseUrl: found.url });
+  }
+  return { ...result, posts: filled };
 }
 
 function insertPost(ctx: Ctx, post: RawPost, baseline: boolean, now: Date): boolean {
@@ -215,7 +243,6 @@ interface Assessment {
   price: PriceResult | null;
   shipping: number | null;
   comparison: PriceComparison | null;
-  lastOutboxId: number | null;
 }
 
 function assess(ctx: Ctx, post: PostRow, norm: NormalizedTitle, productId: number, now: Date): Assessment {
@@ -223,8 +250,8 @@ function assess(ctx: Ctx, post: PostRow, norm: NormalizedTitle, productId: numbe
   const price = parsed ? computePrice(parsed) : null;
   const history = (
     ctx.db
-      .prepare(`SELECT payable_amount FROM price_observations WHERE product_id = ? AND observed_at >= ?`)
-      .all(productId, iso(later(now, -HISTORY_WINDOW_MS))) as { payable_amount: number }[]
+      .prepare(`SELECT payable_amount FROM price_observations WHERE product_id = ? AND observed_at >= ? AND observed_at < ?`)
+      .all(productId, iso(later(now, -HISTORY_WINDOW_MS)), iso(later(now, -HISTORY_EXCLUDE_RECENT_MS))) as { payable_amount: number }[]
   ).map((row) => row.payable_amount);
   const comparison = price ? comparePriceHistory(price, history) : null;
   const { last, outOfStockSinceLast } = lastNotification(ctx.db, productId);
@@ -272,7 +299,6 @@ function assess(ctx: Ctx, post: PostRow, norm: NormalizedTitle, productId: numbe
     price,
     shipping: parsed?.shipping ?? null,
     comparison,
-    lastOutboxId: last?.outboxId ?? null,
   };
 }
 
@@ -286,7 +312,7 @@ export function evaluatePost(ctx: Ctx, postId: number): void {
 
   tx(ctx.db, () => {
     const productId = upsertProduct(ctx.db, norm);
-    const { input, evaluation, price, shipping, comparison, lastOutboxId } = assess(ctx, post, norm, productId, now);
+    const { input, evaluation, price, shipping, comparison } = assess(ctx, post, norm, productId, now);
     const status = evaluation.reasons.includes('not_new') ? 'duplicate' : DEAL_STATUS[evaluation.decision];
     const dealId = Number(
       ctx.db
@@ -306,7 +332,9 @@ export function evaluatePost(ctx: Ctx, postId: number): void {
         .run(dealId, post.original_url, iso(now), (post.raw_price_text ?? '').slice(0, EXCERPT_MAX), JSON.stringify(price))
         .lastInsertRowid,
     );
-    if (price) {
+    // 같은 조건 비교만 하도록 배송비·세금이 확정되고 실제로 살 수 있던 정상 가격만 이력에 넣는다.
+    const comparable = price !== null && price.complete && !input.fakeDiscount && !['out_of_stock', 'expired'].includes(norm.availability);
+    if (price && comparable) {
       ctx.db
         .prepare(
           `INSERT INTO price_observations (deal_id, product_id, payable_amount, landed_amount, shipping, cashback, conditions, observed_at, evidence_id)
@@ -337,13 +365,15 @@ export function evaluatePost(ctx: Ctx, postId: number): void {
         discoveredAt: post.discovered_at,
         verifiedAt: iso(now),
       });
-      ctx.db
+      const queued = ctx.db
         .prepare(
           `INSERT OR IGNORE INTO notification_outbox
              (deal_id, product_id, reason, payable_amount, idempotency_key, message, state, created_at, next_attempt_at)
            VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
         )
-        .run(dealId, productId, input.notifyReason, price.payable, `${productId}:${input.notifyReason}:${price.payable}:${lastOutboxId ?? 0}`, message, iso(now), iso(now));
+        .run(dealId, productId, input.notifyReason, price.payable, `deal:${dealId}:${input.notifyReason}`, message, iso(now), iso(now));
+      // outbox 에 못 들어갔으면 승인으로 남기지 않는다(알림 없이 approved 가 되는 것을 막는다).
+      if (queued.changes !== 1) ctx.db.prepare(`UPDATE deals SET status = 'duplicate' WHERE id = ?`).run(dealId);
     }
     ctx.db.prepare(`UPDATE posts SET status = 'evaluated' WHERE id = ?`).run(post.id);
   });
@@ -380,7 +410,12 @@ export function recoverOutbox(ctx: Ctx): void {
   ctx.db.prepare(`UPDATE notification_outbox SET state = 'delivery_unknown', last_error = '전송 중 프로세스 종료' WHERE state = 'sending'`).run();
 }
 
-export async function processOutbox(ctx: Ctx, sender: Sender): Promise<Record<string, number>> {
+/** preview: 대기 알림을 보여 주기만 하고 상태는 바꾸지 않는다(dry-run CLI 가 live 대기 알림을 삼키지 않게). */
+export async function processOutbox(
+  ctx: Ctx,
+  sender: Sender,
+  options: { preview?: boolean } = {},
+): Promise<Record<string, number>> {
   const now = ctx.now();
   const rows = ctx.db
     .prepare(
@@ -389,6 +424,10 @@ export async function processOutbox(ctx: Ctx, sender: Sender): Promise<Record<st
     )
     .all(iso(now)) as unknown as OutboxRow[];
   const counts: Record<string, number> = {};
+  if (options.preview) {
+    for (const row of rows) await sender.send(row.message);
+    return { preview: rows.length };
+  }
   for (const row of rows) {
     const claimed = ctx.db
       .prepare(`UPDATE notification_outbox SET state = 'sending', attempts = attempts + 1 WHERE id = ? AND state = 'pending'`)

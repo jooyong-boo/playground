@@ -15,6 +15,8 @@ export interface AppOptions {
   sender?: Sender;
   http?: HttpClient;
   now?: () => Date;
+  /** preview: 대기 알림을 보여 주기만 하고 소비하지 않는다(collect:once dry-run) */
+  outboxMode?: 'consume' | 'preview';
 }
 
 export interface App {
@@ -38,10 +40,19 @@ export function createSender(config: Config, live: boolean, log: Logger): Sender
   });
 }
 
-async function eachLimited<T>(items: T[], limit: number, task: (item: T) => Promise<unknown>): Promise<void> {
+async function eachLimited<T>(
+  items: T[],
+  limit: number,
+  shouldStop: () => boolean,
+  task: (item: T) => Promise<unknown>,
+): Promise<void> {
   const queue = [...items];
   const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await task(item);
+    while (!shouldStop()) {
+      const item = queue.shift();
+      if (item === undefined) return;
+      await task(item);
+    }
   });
   await Promise.all(workers);
 }
@@ -66,21 +77,24 @@ export function createApp(options: AppOptions): App {
   let server: Server | null = null;
 
   function due(def: SourceDef, force: boolean): boolean {
-    const row = ctx.db.prepare(`SELECT enabled, next_run_at FROM sources WHERE id = ?`).get(def.id) as
-      | { enabled: number; next_run_at: string | null }
+    const row = ctx.db.prepare(`SELECT enabled, state, next_run_at FROM sources WHERE id = ?`).get(def.id) as
+      | { enabled: number; state: string; next_run_at: string | null }
       | undefined;
     if (!row) return true;
     if (!row.enabled) return false;
-    return force || row.next_run_at === null || row.next_run_at <= ctx.now().toISOString();
+    const waiting = row.next_run_at !== null && row.next_run_at > ctx.now().toISOString();
+    // force 여도 429·오류 백오프 중인 출처는 기다린다.
+    if (force) return !(waiting && (row.state === 'rate_limited' || row.state === 'error'));
+    return !waiting;
   }
 
   async function cycle(force: boolean): Promise<void> {
     const dueSources = options.sources.filter((def) => due(def, force));
-    await eachLimited(dueSources, config.MAX_SOURCE_CONCURRENCY, (def) => collectSource(ctx, def));
+    await eachLimited(dueSources, config.MAX_SOURCE_CONCURRENCY, () => stopping, (def) => collectSource(ctx, def));
     if (stopping) return;
     await runPendingJobs(ctx, () => stopping);
     if (stopping) return;
-    await processOutbox(ctx, sender);
+    await processOutbox(ctx, sender, { preview: options.outboxMode === 'preview' });
   }
 
   function runCycle({ force = false } = {}): Promise<void> {
