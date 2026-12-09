@@ -121,7 +121,7 @@ def teacher_filter(pairs: list[tuple[str, str]], correct) -> list[tuple[str, str
     return [(w, r) for (w, r), f in zip(pairs, fixed) if norm(f) == norm(r)]
 
 
-def mlx_correct(sentences: list[str], model_dir: Path | None = None, work: Path | None = None) -> list[str]:
+def mlx_correct(sentences: list[str], model_dir: Path | None = None, work: Path | None = None, mode: str = "") -> list[str]:
     """로컬 MLX LLM 교정(train/gemma_correct.py). work 의 출력 파일에 이어 쓴다."""
     import os
     import subprocess
@@ -130,7 +130,7 @@ def mlx_correct(sentences: list[str], model_dir: Path | None = None, work: Path 
     src, dst = work / "in.txt", work / "out.txt"
     src.write_text("".join(s.replace("\n", " ") + "\n" for s in sentences), encoding="utf-8")
     env = {**os.environ, **({"TEACHER_MODEL": str(model_dir)} if model_dir else {})}
-    subprocess.run(["uv", "run", "--no-project", "--with", "mlx-lm", "python", str(HERE / "gemma_correct.py"), str(src), str(dst)],
+    subprocess.run(["uv", "run", "--no-project", "--with", "mlx-lm", "python", str(HERE / "gemma_correct.py"), str(src), str(dst), mode],
                    check=True, env=env)
     return dst.read_text(encoding="utf-8").splitlines()
 
@@ -209,6 +209,46 @@ def prepare_teacher() -> None:
     print(f"후보 {len(cands)}개 → {work / 'teacher_in.txt'}")
 
 
+KEEP_PER_WORD = 15
+KEEP_PROMPT = """회사 슬랙에 올릴 법한 짧은 메시지 {n}개를 써라. 모두 '{word}'를 '{meaning}'이라는 뜻으로 맞게 써야 한다.
+'{other}'({other_meaning})와 헷갈리기 쉬운 말이니 뜻을 정확히 지켜라. 구어체로, 한 줄에 메시지 하나씩, 번호·설명 없이 메시지만 써라."""
+
+
+def keep_prompts(confusables: list[dict]) -> list[str]:
+    return [KEEP_PROMPT.format(n=KEEP_PER_WORD, word=p[x], meaning=p[f"{x}_meaning"], other=p[y], other_meaning=p[f"{y}_meaning"])
+            for p in confusables for x, y in (("a", "b"), ("b", "a"))]
+
+
+def keep_candidates(generated: list[str], banned: set[str]) -> list[str]:
+    """선생이 만든 예문 줄(탭으로 이음)에서 번호를 떼고, 시험 버킷·보류·벤치 문장과 겹치는 것은 뺀다.
+    banned 는 공백을 뺀 norm. 8자 이상이면 포함 관계도 겹침으로 본다."""
+    out = []
+    for line in generated:
+        for s in line.split("\t"):
+            s = re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", s).strip().strip('"')
+            n = norm(s).replace(" ", "")
+            clash = any(b == n or (min(len(b), len(n)) >= 8 and (b in n or n in b)) for b in banned)
+            if s and not is_test_sentence(s) and not clash and s not in out:
+                out.append(s)
+    return out
+
+
+def prepare_keep() -> None:
+    """혼동어마다 그 뜻으로 맞게 쓴 예문을 선생이 쓰고, 선생 교정에서 그대로 남은 문장만 keep.txt 에 둔다."""
+    from train import data, evaluate
+    work, _, _ = _paths()
+    wrong, ok, context = evaluate._fixtures()
+    banned = {norm(s).replace(" ", "") for s in [*wrong, *ok, *context, *data.read_holdout(), *(r["src"] for r in read_testset()), *(r["tgt"] for r in read_testset())]}
+    gen_dir, check_dir = work / "keep-gen", work / "keep-check"
+    gen_dir.mkdir(exist_ok=True)
+    check_dir.mkdir(exist_ok=True)
+    cands = keep_candidates(mlx_correct(keep_prompts(load_confusables()), work=gen_dir, mode="raw"), banned)
+    checked = mlx_correct(cands, work=check_dir)
+    kept = [s for s, f in zip(cands, checked) if norm(f) == norm(s)]
+    (work / "keep.txt").write_text("".join(s + "\n" for s in kept), encoding="utf-8")
+    print(f"예문 {len(cands)}개 중 선생이 고치지 않은 {len(kept)}개 → {work / 'keep.txt'}")
+
+
 def distill_pairs() -> list[tuple[str, str]]:
     """선생이 원문으로 되돌린 혼동어 쌍 + 그 원문(혼동어를 맞게 쓴 문장) 그대로 두기 쌍."""
     work, _, _ = _paths()
@@ -216,7 +256,9 @@ def distill_pairs() -> list[tuple[str, str]]:
     taught = (work / "teacher_out.txt").read_text(encoding="utf-8").splitlines()
     assert len(taught) == len(cands), f"선생 교정이 덜 끝남 {len(taught)}/{len(cands)}"
     kept = teacher_filter(cands, lambda xs: taught)
-    return kept + [(r, r) for _, r in kept]  # 같은 문장의 맞게 쓴 꼴은 그대로 두기(틀린 꼴과 짝을 이뤄 차이만 배우게)
+    keep = work / "keep.txt"  # 5차: 말뭉치에 드문 쪽(결재 등)을 맞게 쓴 선생 예문. 없으면 4차와 같다
+    extra = [(s, s) for s in keep.read_text(encoding="utf-8").splitlines()] if keep.exists() else []
+    return kept + [(r, r) for _, r in kept] + extra  # 같은 문장의 맞게 쓴 꼴은 그대로 두기(틀린 꼴과 짝을 이뤄 차이만 배우게)
 
 
 def train_and_export(steps: int | None) -> None:
@@ -247,6 +289,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "teacher":
         prepare_teacher()
+    elif cmd == "keep":
+        prepare_keep()
     elif cmd == "train":
         train_and_export(int(sys.argv[2]) if len(sys.argv) > 2 else None)
     elif cmd == "testset":

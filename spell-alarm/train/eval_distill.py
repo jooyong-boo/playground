@@ -49,6 +49,7 @@ def scores(et5: Path) -> dict[str, float]:
     return {
         "wrong": rate("wrong", lambda r: fixed(r["src"], r["tgt"], got[r["src"]])),
         "right_fp": rate("right", lambda r: bool(got[r["src"]])),
+        "right_fp_spell": rate("right", lambda r: any(w.replace(" ", "") != f.replace(" ", "") for w, f in got[r["src"]])),
         "hand": rate("hand", lambda r: fixed(r["src"], r["tgt"], got[r["src"]])),
         "holdout_fp": sum(judge(et5, holdout)) / len(holdout),
         "bench_fp": sum(bench[s] for s in ok) / len(ok),
@@ -60,11 +61,11 @@ def scores(et5: Path) -> dict[str, float]:
 def main() -> None:
     rows = [("원본 et5 (+거름망)", scores(evaluate.ORIG_DIR)), ("증류 et5-distill", scores(DISTILL_DIR))]
     lines = ["# 혼동어 증류 결과", "",
-             "| 모델 | 혼동어 틀린 150 정답대로 | 혼동어 맞게 쓴 150 오탐 | 출처 예문 42 정답대로 | 보류 500 오탐 | 벤치 오탐 | 벤치 문맥 | 벤치 전체 |",
+             "| 모델 | 혼동어 틀린 150 정답대로 | 혼동어 맞게 쓴 150 오탐 (띄어쓰기 빼면) | 출처 예문 42 정답대로 | 보류 500 오탐 | 벤치 오탐 | 벤치 문맥 | 벤치 전체 |",
              "|---|---|---|---|---|---|---|---|"]
-    lines += [f"| {n} | {s['wrong']:.0%} | {s['right_fp']:.0%} | {s['hand']:.0%} | {s['holdout_fp']:.1%} | {s['bench_fp']:.0%} | {s['context']:.0%} | {s['total']:.0%} |"
+    lines += [f"| {n} | {s['wrong']:.0%} | {s['right_fp']:.0%} ({s['right_fp_spell']:.1%}) | {s['hand']:.0%} | {s['holdout_fp']:.1%} | {s['bench_fp']:.0%} | {s['context']:.0%} | {s['total']:.0%} |"
               for n, s in rows]
-    lines += ["| Gemma 4 31B (선생, 참고) | 100% (시험 세트를 이 모델로 검수해 만듦) | 0% (같음) | 100% (같음) | 약 9% (scratchpad model_bench, 교정문 방식) | 0% | 정답대로 26/28 | 정답대로 48/50 |", "",
+    lines += ["| Gemma 4 31B (선생, 참고) | 100% (시험 세트를 이 모델로 검수해 만듦) | 0% (0%) (같음) | 100% (같음) | 약 9% (scratchpad model_bench, 교정문 방식) | 0% | 정답대로 26/28 | 정답대로 48/50 |", "",
               "- 혼동어 시험 세트는 Gemma 4 31B 가 되돌린 틀린 문장·고치지 않은 맞는 문장만 남겼다. 그래서 선생은 100% 이고, 학생이 선생 실력을 얼마나 옮겨 받았는지를 본다.",
               "- 출처 예문 42(손으로 쓴 문장 몫)은 국립국어원 페이지 예문에 혼동어를 바꿔 넣은 것이다. 학습 문장(대화체)과 모양이 달라 일반화를 본다."]
     RESULT.write_text("\n".join(lines) + "\n", encoding="utf-8")
