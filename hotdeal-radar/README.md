@@ -27,7 +27,8 @@ cp .env.example .env
 |---|---|---|
 | `DRY_RUN` | `true` | true 면 알림을 로그로만 남긴다 |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | 없음 | 실제 전송에 필요. 없으면 live 전송을 거부한다 |
-| `ALERT_MIN_SCORE` / `CANDIDATE_MIN_SCORE` / `DISCOVERY_MIN_SCORE` | 80 / 70 / 85 | 가격형 발송·후보함, 발견형 발송 기준 |
+| `ALERT_MIN_SCORE` / `CANDIDATE_MIN_SCORE` / `DISCOVERY_MIN_SCORE` | 76 / 70 / 85 | 가격형 발송·후보함, 발견형 발송 기준 |
+| `OUTBOX_MAX_AGE_MINUTES` | 180 | 만든 지 이만큼 지난 미발송 알림은 보내지 않고 `expired` 로 둔다 |
 | `REALERT_DROP_PCT` / `REALERT_DROP_KRW` / `REALERT_MIN_PCT` | 8 / 30000 / 3 | 재알림: 8% 이상, 또는 3만원 이상이면서 3% 이상 하락 |
 | `HOST` | `127.0.0.1` | loopback 만 허용 |
 | `SOURCE_FIXTURES` | `false` | true 면 fixture 피드로 시험 |

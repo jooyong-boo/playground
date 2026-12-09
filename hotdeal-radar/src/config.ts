@@ -16,7 +16,9 @@ const schema = z.object({
   HTTP_TIMEOUT_MS: int(100, 120_000, 10_000),
   HTTP_MAX_BYTES: int(1_000, 50_000_000, 2_000_000),
   DRY_RUN: z.stringbool().default(true),
-  ALERT_MIN_SCORE: int(0, 100, 80),
+  ALERT_MIN_SCORE: int(0, 100, 76),
+  // 서버가 꺼져 있던 사이 쌓인 알림은 이만큼 지나면 이미 품절일 가능성이 커 보내지 않는다.
+  OUTBOX_MAX_AGE_MINUTES: int(1, 10_080, 180),
   CANDIDATE_MIN_SCORE: int(0, 100, 70),
   DISCOVERY_MIN_SCORE: int(0, 100, 85),
   REALERT_DROP_PCT: z.coerce.number().min(0).max(100).default(8),

@@ -10,7 +10,8 @@ import {
 import { formatMessage } from '../src/telegram.js';
 import { NOW } from './helpers.js';
 
-const cfg = scoringConfig(loadConfig({}));
+// 1단계 판정 규칙(발송 80점)을 본다. 기본값은 2026-12-09 에 76 으로 낮췄다(tuning T-03).
+const cfg = scoringConfig(loadConfig({ ALERT_MIN_SCORE: '80' }));
 
 const strongDeal: CandidateInput = {
   notifyReason: 'new',

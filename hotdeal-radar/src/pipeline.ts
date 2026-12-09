@@ -417,12 +417,19 @@ export async function processOutbox(
   options: { preview?: boolean } = {},
 ): Promise<Record<string, number>> {
   const now = ctx.now();
+  const staleBefore = iso(new Date(now.getTime() - ctx.config.OUTBOX_MAX_AGE_MINUTES * 60_000));
+  if (!options.preview) {
+    const expired = ctx.db
+      .prepare(`UPDATE notification_outbox SET state = 'expired' WHERE state = 'pending' AND created_at < ?`)
+      .run(staleBefore);
+    if (expired.changes > 0) ctx.log.info({ expired: expired.changes }, '오래된 알림은 보내지 않음');
+  }
   const rows = ctx.db
     .prepare(
       `SELECT id, message, attempts FROM notification_outbox
-       WHERE state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY id`,
+       WHERE state = 'pending' AND created_at >= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY id`,
     )
-    .all(iso(now)) as unknown as OutboxRow[];
+    .all(staleBefore, iso(now)) as unknown as OutboxRow[];
   const counts: Record<string, number> = {};
   if (options.preview) {
     for (const row of rows) await sender.send(row.message);

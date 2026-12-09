@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { HttpClient, HttpOutcome } from '../src/http.js';
+import { loadConfig } from '../src/config.js';
 import { collectSource, runPendingJobs, type Ctx, type SourceDef } from '../src/pipeline.js';
 import { LIVE_SOURCES, PPOMPPU_RSS, RULIWEB_RSS } from '../src/registry.js';
 import { parseRss } from '../src/sources.js';
@@ -50,13 +51,13 @@ async function step(ctx: Ctx, def: SourceDef) {
   await runPendingJobs(ctx);
 }
 
-function setup() {
+function setup(env: Record<string, string> = {}) {
   const pages: Record<string, string> = {
     [RULIWEB_RSS]: fixture('real/ruliweb-rss.xml'),
     [PPOMPPU_RSS]: fixture('real/ppomppu-rss.xml'),
   };
   const http = countingHttp(pages);
-  const made = makeCtx({}, http);
+  const made = makeCtx(env, http);
   return { ...made, pages, http };
 }
 
@@ -136,8 +137,23 @@ describe('실제 출처 어댑터', () => {
     expect(ctx.db.prepare(`SELECT enabled, state FROM sources WHERE id = 'ruliweb'`).get()).toEqual({ enabled: 0, state: 'blocked' });
   });
 
-  it('[task:hotdeal-radar-sources:T-09] 실제 출처 형식에서 정상·품절·종료·재입고·조건부 쿠폰·직구·타임딜이 1단계 규칙대로 판정된다', async () => {
+  it('[task:hotdeal-radar-tuning:T-03] 기본 발송 기준 76점이라 독립 후기 없는 커뮤니티 정상 글이 승인되고, 문서 기본값도 76 이다', async () => {
+    expect(loadConfig({}).ALERT_MIN_SCORE).toBe(76);
     const { ctx, pages } = setup();
+    seedFixtureHistory(ctx);
+    await step(ctx, ruliweb);
+    pages[RULIWEB_RSS] = feedWith('real/ruliweb-rss.xml', [ruliwebItem(310001, '[쿠팡] 로지텍 MX Master 3S 무선 마우스 (79,000원/무료)')]);
+    pages[`${READ}310001`] = readPage('https://www.coupang.com/vp/products/310001');
+    await step(ctx, ruliweb);
+    expect(dealOf(ctx, `${READ}310001`)).toMatchObject({ status: 'approved', outbox_reason: 'new', score: 76 });
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+    expect(read('../README.md')).toMatch(/ALERT_MIN_SCORE[^\n]*\| 76 \//);
+    expect(read('../.env.example')).toContain('ALERT_MIN_SCORE=76');
+    expect(read('../docs/spec.md')).toContain('ALERT_MIN_SCORE=76');
+  });
+
+  it('[task:hotdeal-radar-sources:T-09] 실제 출처 형식에서 정상·품절·종료·재입고·조건부 쿠폰·직구·타임딜이 1단계 규칙대로 판정된다', async () => {
+    const { ctx, pages } = setup({ ALERT_MIN_SCORE: '80' }); // 1단계 발송 기준으로 판정 규칙을 본다
     seedFixtureHistory(ctx);
     await step(ctx, ruliweb);
     await step(ctx, ppomppu);

@@ -13,7 +13,7 @@ function spySender() {
 
 function setup(pages: Record<string, string>) {
   const http = fakeHttp(pages);
-  const made = makeCtx({}, http);
+  const made = makeCtx({ ALERT_MIN_SCORE: '80' }, http) // 1단계 발송 기준으로 흐름을 본다;
   seedFixtureHistory(made.ctx);
   return { ...made, pages };
 }
