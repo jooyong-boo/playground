@@ -130,6 +130,23 @@ def sections(fixes: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[
     return spelling, spacing
 
 
+TONE_ENDINGS = set("녀여슴셈염연욤쟈당엉")  # 일부러 쓰는 구어체 끝 글자(아녀·그랬슴·할게염)
+TRAILING = re.compile(r"(:[a-z0-9_+'-]+:|[^가-힣A-Za-z0-9])+$")  # 끝 문장부호·ㅋㅋ·이모지·:smile: 는 떼고 본다
+
+
+def tone_ending(sentence: str, wrong: str, fixed: str) -> bool:
+    """메시지 마지막 글자 하나만 바꾼 지적이고 원래 글자가 구어체 끝 글자인가(말투를 건드리는 지적).
+    공백 차이는 따지지 않아 띄어쓰기를 함께 고친 지적도 통째로 빠진다."""
+    w, f = wrong.replace(" ", ""), fixed.replace(" ", "")
+    at_end = TRAILING.sub("", sentence).endswith(wrong)
+    return at_end and len(w) == len(f) and w[:-1] == f[:-1] and w[-1] != f[-1] and w[-1] in TONE_ENDINGS
+
+
+def is_silent(env) -> bool:
+    """SPELL_SILENT=1 이면 답글 없이 기록만."""
+    return env.get("SPELL_SILENT") == "1"
+
+
 def wanted(fix: tuple[str, str], modes: set[str]) -> bool:
     """켠 종류(맞춤법·띄어쓰기) 몫이 있는 지적인가."""
     spelling, spacing = sections([fix])
@@ -145,7 +162,7 @@ def format_reply(fixes: list[tuple[str, str]], modes: set[str] = frozenset({"spe
     return "\n".join(title + "\n" + "\n".join(f"• `{e(w)}` → `{e(r)}`" for w, r in items) for title, items in parts)
 
 
-# --- 기록(slack-history.tsv): 답글을 단 메시지만, 이 맥 안에만 남긴다 ---
+# --- 기록(slack-history.tsv): 답글을 단(조용한 모드면 달았을) 메시지만, 이 맥 안에만 남긴다 ---
 history_lock = threading.Lock()  # 슬랙 이벤트는 여러 스레드에서 온다
 
 
@@ -212,7 +229,7 @@ def without_attribution(text: str) -> str:
     return ATTRIBUTION.sub("", text or "")
 
 
-def handle_message(event: dict, slack, engine: Engine, history: Path | None = None, gate=None) -> None:
+def handle_message(event: dict, slack, engine: Engine, history: Path | None = None, gate=None, silent: bool = False) -> None:
     event = {**event, "text": without_attribution(event.get("text"))}
     if not should_check(event):
         return
@@ -227,18 +244,23 @@ def handle_message(event: dict, slack, engine: Engine, history: Path | None = No
     modes = current_modes()  # 앱 메뉴에서 끈 묶음은 메시지마다 다시 읽어 뺀다
     fixes = [f for f in fixes if wanted(f, modes)]  # 끈 종류만 있는 지적은 Jev 에도 보내지 않게 먼저 뺀다
     sentence = " ".join(lines)
+    tone = [f for f in fixes if tone_ending(sentence, *f)]
+    if tone:
+        log.info("말투 끝 글자라 뺀 지적: %s", " / ".join(f"{w}→{r}" for w, r in tone))
+    fixes = [f for f in fixes if f not in tone]  # 말투 끝 글자만 바꾼 지적은 빼고
     if gate:
         fixes = gate(sentence, fixes)  # Jev 가 맞다고 본 지적만
     text = format_reply(fixes, modes)
     if not text:
         return
-    slack.chat_postMessage(
-        channel=event["channel"],
-        thread_ts=event.get("thread_ts") or event["ts"],
-        text=text,
-        # ❌ 반응 때 어느 기록 줄인지 찾으려고 판정한 문장을 답글에 실어 둔다(원래 메시지가 스레드 안이거나 편집돼도 맞게)
-        metadata={"event_type": REPLY_EVENT, "event_payload": {"sentence": sentence}},
-    )
+    if not silent:  # 조용한 모드는 답글 없이 기록만
+        slack.chat_postMessage(
+            channel=event["channel"],
+            thread_ts=event.get("thread_ts") or event["ts"],
+            text=text,
+            # ❌ 반응 때 어느 기록 줄인지 찾으려고 판정한 문장을 답글에 실어 둔다(원래 메시지가 스레드 안이거나 편집돼도 맞게)
+            metadata={"event_type": REPLY_EVENT, "event_payload": {"sentence": sentence}},
+        )
     if history:
         record(history, sentence, fixes)
 
@@ -292,6 +314,9 @@ def main() -> None:
         raise SystemExit(f"모델 폴더가 없음: {models} (spell-alarm 앱을 한 번 실행해 내려받거나 SPELL_MODELS 지정)")
     history = Path(os.environ.get("SPELL_HISTORY", DEFAULT_HISTORY))
     engine = Engine(engine_cmd(spell_core, models, os.environ))
+    silent = is_silent(os.environ)
+    if silent:
+        log.info("SPELL_SILENT=1: 답글 없이 기록만 남긴다")
     gate = make_gate(os.environ)  # 지적한 메시지만 Jev 에 보내 맞는지 확인(TYPESAFE_API_KEY 없으면 끔)
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
@@ -299,7 +324,7 @@ def main() -> None:
 
     @app.event("message")
     def on_message(event, client):
-        handle_message(event, client, engine, history, gate)
+        handle_message(event, client, engine, history, gate, silent)
 
     @app.event("reaction_added")
     def on_reaction(event, client):

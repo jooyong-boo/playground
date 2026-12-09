@@ -338,3 +338,53 @@ def test_gate_skips_modes_turned_off(engine, monkeypatch):
     assert fake.calls == []
     local_bot.handle_message({**EVENT, "text": "할수있다 됬다"}, FakeSlack(), engine, None, gate_with(fake))
     assert len(fake.calls) == 1 and len(fake.calls[0]["questions"]) == 1
+
+
+def test_silent_records_without_reply(engine, tmp_path):
+    """[task:slack-quiet-tone:T-01] SPELL_SILENT=1 이면 지적이 있어도 답글을 달지 않고 slack-history.tsv 에만 기록한다."""
+    history = tmp_path / "slack-history.tsv"
+    slack = FakeSlack()
+    local_bot.handle_message(EVENT, slack, engine, history, silent=True)
+    assert slack.posts == []
+    [row] = rows(history)
+    assert row[2] == "오늘 회의 됬다 안되요" and "됬다→됐다" in row[3]
+    assert local_bot.is_silent({"SPELL_SILENT": "1"}) and not local_bot.is_silent({}) and not local_bot.is_silent({"SPELL_SILENT": "0"})
+
+
+def test_not_silent_by_default(engine, tmp_path):
+    """[task:slack-quiet-tone:T-02] SPELL_SILENT 가 없으면 지금처럼 답글도 달고 기록도 남긴다."""
+    history = tmp_path / "slack-history.tsv"
+    slack = run(EVENT, engine, history)
+    assert len(slack.posts) == 1 and len(rows(history)) == 1
+
+
+@pytest.mark.parametrize("sentence,wrong,fixed", [
+    ("또 까먹으신거 아녀", "까먹으신거 아녀", "까먹으신 거 아냐"),
+    ("AI 더 발전하면 내가언제그랬슴", "내가언제그랬슴", "내가언제 그랬음"),
+    ("그거 내가 할게염 ㅋㅋ", "할게염", "할게요"),
+    ("그거 내가 할게염 :smile:", "할게염", "할게요"),
+    ("그거 내가 할게염 😊", "할게염", "할게요"),
+])
+def test_tone_ending_dropped(sentence, wrong, fixed):
+    """[task:slack-quiet-tone:T-03] 고친 곳이 메시지 마지막 글자 하나이고 원래 글자가 구어체 끝 글자면 그 지적을 뺀다."""
+    assert local_bot.tone_ending(sentence, wrong, fixed)
+
+
+@pytest.mark.parametrize("sentence,wrong,fixed", [
+    ("제가 쓸려고 하는편이긴합니다", "쓸려고", "쓰려고"),
+    ("어제 회의 끝났다고 들었는데 정리 됬나요", "정리 됬나요", "정리 됐나요"),
+    ("너랑 나랑 생각이 틀려서", "틀려서", "달라서"),
+    ("내일은 안되요", "안되요", "안 돼요"),
+    ("그건 제가 할께", "할께", "할게"),
+    ("아녀 그건 아니고 내일 해요", "아녀", "아냐"),  # 메시지 끝이 아니면 남긴다
+])
+def test_spelling_fix_kept(sentence, wrong, fixed):
+    """[task:slack-quiet-tone:T-04] 어미가 아닌 철자 지적은 남긴다."""
+    assert not local_bot.tone_ending(sentence, wrong, fixed)
+
+
+def test_reply_drops_tone_ending(engine, monkeypatch):
+    """[task:slack-quiet-tone:T-03] 말투 끝 글자만 고친 지적은 답글에서 빠지고, 같은 메시지의 다른 지적은 남는다."""
+    monkeypatch.setattr(engine, "suggest", lambda line: [("됬다", "됐다"), ("그랬슴", "그랬음")])
+    slack = run({**EVENT, "text": "회의 됬다 내가 언제 그랬슴"}, engine)
+    assert "됬다" in slack.posts[0]["text"] and "그랬슴" not in slack.posts[0]["text"]
