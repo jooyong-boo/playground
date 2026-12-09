@@ -19,7 +19,11 @@ function fakeDeps(over: Partial<ServiceDeps> = {}) {
       if (args[0] === 'print') return { code: 0, stdout: `${LABEL} = {\n\tstate = running\n\tpid = 4242\n}` };
       return { code: 0, stdout: '' };
     }),
-    writeFile: vi.fn(async (p: string, b: string) => void files.set(p, b)),
+    writeFile: vi.fn(async (p: string, b: string) => {
+      calls.push(`write ${p}`);
+      files.set(p, b);
+    }),
+    sleep: vi.fn(async () => {}),
     removeFile: vi.fn(async (p: string) => void files.delete(p)),
     readFile: vi.fn(async (p: string) => files.get(p) ?? null),
     exists: vi.fn(async (p: string) => files.has(p) || p === paths.nodePath),
@@ -45,6 +49,7 @@ describe('launchd 서비스', () => {
     const { deps, files, calls } = fakeDeps();
     await install(deps, paths);
     expect(calls[0]).toMatch(/^pnpm build|^npm run build/);
+    expect(calls[1]).toBe(`write ${paths.plistPath}`);
     expect(files.get(paths.plistPath)).toBe(xml);
   });
 
@@ -52,7 +57,7 @@ describe('launchd 서비스', () => {
     const { deps, files, calls } = fakeDeps();
     await install(deps, paths);
     await install(deps, paths);
-    const launchctl = calls.filter((c) => c.startsWith('launchctl'));
+    const launchctl = calls.filter((c) => c.startsWith('launchctl') && !c.startsWith('launchctl print'));
     expect(launchctl).toEqual([
       `launchctl bootout gui/501/${LABEL}`,
       `launchctl bootstrap gui/501 ${paths.plistPath}`,
@@ -87,5 +92,34 @@ describe('launchd 서비스', () => {
 
     const none = fakeDeps({ run: vi.fn(async () => ({ code: 113, stdout: '' })) });
     expect((await status(none.deps, paths)).join('\n')).toContain('등록 안 됨');
+  });
+
+  it('빌드가 실패하면 plist 도 launchd 도 건드리지 않고 오류 원문을 보여 준다', async () => {
+    const { deps, calls } = fakeDeps({ run: vi.fn(async (cmd: string) => (cmd === 'pnpm' ? { code: 2, stdout: '', stderr: 'TS2322: 타입 오류' } : { code: 0, stdout: '' })) });
+    await expect(install(deps, paths)).rejects.toThrow(/TS2322/);
+    expect(calls).toEqual([]);
+    expect(deps.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('재설치 때 내려간 것을 확인한 뒤 올리고, 올리기가 잠깐 실패하면 다시 시도하며, 끝내 실패하면 내려간 상태라고 알린다', async () => {
+    let prints = 0;
+    let bootstraps = 0;
+    const flaky = fakeDeps({
+      run: vi.fn(async (_cmd: string, args: string[]) => {
+        if (args[0] === 'print') return { code: ++prints < 3 ? 0 : 113, stdout: '' };
+        if (args[0] === 'bootstrap') return ++bootstraps < 2 ? { code: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error' } : { code: 0, stdout: '' };
+        return { code: 0, stdout: '' };
+      }),
+    });
+    await install(flaky.deps, paths);
+    expect(prints).toBe(3);
+    expect(bootstraps).toBe(2);
+
+    const dead = fakeDeps({
+      run: vi.fn(async (_cmd: string, args: string[]) =>
+        args[0] === 'bootstrap' ? { code: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error' } : { code: args[0] === 'print' ? 113 : 0, stdout: '' },
+      ),
+    });
+    await expect(install(dead.deps, paths)).rejects.toThrow(/내려간 상태[\s\S]*Input\/output error/);
   });
 });
