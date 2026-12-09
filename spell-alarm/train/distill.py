@@ -249,6 +249,19 @@ def prepare_keep() -> None:
     print(f"예문 {len(cands)}개 중 선생이 고치지 않은 {len(kept)}개 → {work / 'keep.txt'}")
 
 
+def prepare_keep_swaps() -> None:
+    """keep.txt 예문의 혼동어를 짝으로 바꾼 틀린 꼴 중 선생이 되돌린 것만 keep_swaps.tsv 에 둔다.
+    5차(그대로 두기만 787개)는 모델이 전반적으로 덜 고치게 돼 벤치 전체 78→72%. 고치기 쌍으로 균형을 맞춘다."""
+    work, _, _ = _paths()
+    keep = (work / "keep.txt").read_text(encoding="utf-8").splitlines()
+    cands = [(w, s) for w, s, _ in pick(Swapper(load_confusables()), keep, len(keep))]
+    check_dir = work / "keep-swap-check"
+    check_dir.mkdir(exist_ok=True)
+    kept = teacher_filter(cands, lambda xs: mlx_correct(xs, work=check_dir))
+    (work / "keep_swaps.tsv").write_text("".join(f"{w}\t{s}\n" for w, s in kept), encoding="utf-8")
+    print(f"바꾼 꼴 {len(cands)}개 중 선생이 되돌린 {len(kept)}개 → {work / 'keep_swaps.tsv'}")
+
+
 def distill_pairs() -> list[tuple[str, str]]:
     """선생이 원문으로 되돌린 혼동어 쌍 + 그 원문(혼동어를 맞게 쓴 문장) 그대로 두기 쌍."""
     work, _, _ = _paths()
@@ -258,6 +271,8 @@ def distill_pairs() -> list[tuple[str, str]]:
     kept = teacher_filter(cands, lambda xs: taught)
     keep = work / "keep.txt"  # 5차: 말뭉치에 드문 쪽(결재 등)을 맞게 쓴 선생 예문. 없으면 4차와 같다
     extra = [(s, s) for s in keep.read_text(encoding="utf-8").splitlines()] if keep.exists() else []
+    swaps = work / "keep_swaps.tsv"  # 6차: 그 예문의 틀린 꼴 → 예문(그대로 두기만 넣으면 덜 고치게 된다)
+    extra += [tuple(l.split("\t")) for l in swaps.read_text(encoding="utf-8").splitlines()] if swaps.exists() else []
     return kept + [(r, r) for _, r in kept] + extra  # 같은 문장의 맞게 쓴 꼴은 그대로 두기(틀린 꼴과 짝을 이뤄 차이만 배우게)
 
 
@@ -291,6 +306,8 @@ if __name__ == "__main__":
         prepare_teacher()
     elif cmd == "keep":
         prepare_keep()
+    elif cmd == "keep-swaps":
+        prepare_keep_swaps()
     elif cmd == "train":
         train_and_export(int(sys.argv[2]) if len(sys.argv) > 2 else None)
     elif cmd == "testset":

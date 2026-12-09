@@ -68,7 +68,9 @@ def main() -> None:
     lines += ["| Gemma 4 31B (선생, 참고) | 100% (시험 세트를 이 모델로 검수해 만듦) | 0% (0%) (같음) | 100% (같음) | 약 9% (scratchpad model_bench, 교정문 방식) | 0% | 정답대로 26/28 | 정답대로 48/50 |", "",
               "- 혼동어 시험 세트는 Gemma 4 31B 가 되돌린 틀린 문장·고치지 않은 맞는 문장만 남겼다. 그래서 선생은 100% 이고, 학생이 선생 실력을 얼마나 옮겨 받았는지를 본다.",
               "- 출처 예문 42(손으로 쓴 문장 몫)은 국립국어원 페이지 예문에 혼동어를 바꿔 넣은 것이다. 학습 문장(대화체)과 모양이 달라 일반화를 본다."]
-    RESULT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    old = RESULT.read_text(encoding="utf-8") if RESULT.exists() else ""
+    rounds = old[old.index("## 학습 회차"):] if "## 학습 회차" in old else ""  # 손으로 적는 회차 기록은 지키기
+    RESULT.write_text("\n".join(lines) + "\n" + ("\n" + rounds if rounds else ""), encoding="utf-8")
     print("\n".join(lines))
 
 
