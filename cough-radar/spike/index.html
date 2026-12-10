@@ -38,6 +38,7 @@
 <label>마스크 알림 기준 (5분 내 기침 수) <span id="alVal"></span>
   <input id="al" type="range" min="1" max="20" step="1" value="5" style="width:100%">
 </label>
+<label><input id="agc" type="checkbox"> 자동 음량 보정 켜기 (바꾸면 측정이 다시 시작돼요)</label>
 <div id="top"></div>
 <button id="export">기록 CSV 내려받기</button>
 <div id="log"></div>
@@ -51,8 +52,9 @@ const SAMPLE_RATE = 16000;
 const WINDOW_MS = 5 * 60 * 1000;
 const $ = (id) => document.getElementById(id);
 
-const events = []; // { t, kind: "det" | "man", score, top }
+const events = []; // { t, kind: "det" | "man", score, top, db, agc }
 let classifier;
+let stream, ctx; // 음량 보정 스위치를 바꾸면 다시 연다
 let inCough = false; // 연속 프레임을 기침 1회로 묶는다
 
 const th = () => Number($("th").value);
@@ -61,12 +63,12 @@ const syncLabels = () => { $("thVal").textContent = th(); $("alVal").textContent
 $("th").oninput = $("al").oninput = syncLabels;
 syncLabels();
 
-function record(kind, score = "", top = "") {
-  const e = { t: Date.now(), kind, score, top };
+function record(kind, score = "", top = "", db = "") {
+  const e = { t: Date.now(), kind, score, top, db, agc: $("agc").checked };
   events.push(e);
   const line = document.createElement("div");
   line.className = kind;
-  line.textContent = `${new Date(e.t).toLocaleTimeString()} ${kind === "det" ? "감지" : "직접"} ${score} ${top}`;
+  line.textContent = `${new Date(e.t).toLocaleTimeString()} ${kind === "det" ? "감지" : "직접"} ${score} ${db === "" ? "" : db + "dB"} ${top}`;
   $("log").prepend(line);
   render();
 }
@@ -83,36 +85,57 @@ function render() {
 }
 setInterval(render, 5000);
 
-function onFrame(categories) {
+// 1초 버퍼 안에서 가장 큰 짧은 구간(64ms)의 음량. 기침은 짧아서 전체 평균이면 묻힌다.
+function peakDb(buf) {
+  let peak = 0;
+  for (let i = 0; i < buf.length; i += 1024) {
+    let sum = 0;
+    const end = Math.min(i + 1024, buf.length);
+    for (let j = i; j < end; j++) sum += buf[j] * buf[j];
+    peak = Math.max(peak, Math.sqrt(sum / (end - i)));
+  }
+  return peak > 0 ? Math.round(20 * Math.log10(peak)) : -100;
+}
+
+function onFrame(categories, db) {
   const cough = categories.find((c) => c.categoryName === "Cough");
   const score = cough ? cough.score : 0;
   const top3 = categories.slice(0, 3).map((c) => `${c.categoryName} ${c.score.toFixed(2)}`).join(" · ");
-  $("top").textContent = top3;
-  if (score >= th() && !inCough) record("det", score.toFixed(2), top3);
+  $("top").textContent = `${db}dB · ${top3}`;
+  if (score >= th() && !inCough) record("det", score.toFixed(2), top3, db);
   inCough = score >= th();
 }
 
 async function start() {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+  const agc = $("agc").checked;
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: agc } });
+  ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
   const source = ctx.createMediaStreamSource(stream);
   // ponytail: ScriptProcessorNode 는 폐기 예정이지만 실험엔 충분. 앱에선 네이티브 녹음으로 대체.
   const node = ctx.createScriptProcessor(16384, 1, 1);
   node.onaudioprocess = (ev) => {
-    const results = classifier.classify(ev.inputBuffer.getChannelData(0), SAMPLE_RATE);
-    for (const r of results) onFrame(r.classifications[0].categories);
+    const buf = ev.inputBuffer.getChannelData(0);
+    const db = peakDb(buf);
+    const results = classifier.classify(buf, SAMPLE_RATE);
+    for (const r of results) onFrame(r.classifications[0].categories, db);
   };
   source.connect(node);
   node.connect(ctx.destination);
-  $("status").textContent = "측정 중 (화면을 켜 두세요)";
+  $("status").textContent = `측정 중, 음량 보정 ${agc ? "켬" : "끔"} (화면을 켜 두세요)`;
   $("start").disabled = true;
   $("heard").disabled = false;
 }
 
 $("start").onclick = () => start().catch((e) => { $("status").textContent = `마이크 오류: ${e.message}`; });
 $("heard").onclick = () => record("man");
+$("agc").onchange = async () => {
+  if (!stream) return;
+  stream.getTracks().forEach((t) => t.stop());
+  await ctx.close();
+  start().catch((e) => { $("status").textContent = `마이크 오류: ${e.message}`; });
+};
 $("export").onclick = () => {
-  const rows = ["time,kind,score,top3", ...events.map((e) => `${new Date(e.t).toISOString()},${e.kind},${e.score},"${e.top}"`)];
+  const rows = ["time,kind,score,db,agc,top3", ...events.map((e) => `${new Date(e.t).toISOString()},${e.kind},${e.score},${e.db},${e.agc},"${e.top}"`)];
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" }));
   a.download = `cough-log-${Date.now()}.csv`;
