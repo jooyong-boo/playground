@@ -55,6 +55,9 @@ const $ = (id) => document.getElementById(id);
 const events = []; // { t, kind: "det" | "man", score, top, db, agc }
 let classifier;
 let stream, ctx; // 음량 보정 스위치를 바꾸면 다시 연다
+// 감지가 없을 때 "조용했다"와 "측정이 멈췄다"를 가르려고 1분마다 분석 횟수를 남긴다
+let frames = 0, maxDb = -100;
+const LABEL = { det: "감지", man: "직접", tick: "1분 상태", hide: "화면 벗어남", show: "화면 돌아옴", "mic-end": "마이크 끊김" };
 let inCough = false; // 연속 프레임을 기침 1회로 묶는다
 
 const th = () => Number($("th").value);
@@ -68,7 +71,7 @@ function record(kind, score = "", top = "", db = "") {
   events.push(e);
   const line = document.createElement("div");
   line.className = kind;
-  line.textContent = `${new Date(e.t).toLocaleTimeString()} ${kind === "det" ? "감지" : "직접"} ${score} ${db === "" ? "" : db + "dB"} ${top}`;
+  line.textContent = `${new Date(e.t).toLocaleTimeString()} ${LABEL[kind] ?? kind} ${score} ${db === "" ? "" : db + "dB"} ${top}`;
   $("log").prepend(line);
   render();
 }
@@ -84,6 +87,12 @@ function render() {
   $("banner").style.display = alert ? "block" : "none";
 }
 setInterval(render, 5000);
+setInterval(() => {
+  if (!stream) return;
+  record("tick", "", `${frames}회 분석`, frames ? maxDb : "");
+  frames = 0; maxDb = -100;
+}, 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (stream) record(document.hidden ? "hide" : "show"); });
 
 // 1초 버퍼 안에서 가장 큰 짧은 구간(64ms)의 음량. 기침은 짧아서 전체 평균이면 묻힌다.
 function peakDb(buf) {
@@ -110,12 +119,15 @@ async function start() {
   const agc = $("agc").checked;
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: agc } });
   ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+  stream.getAudioTracks()[0].onended = () => record("mic-end");
+  ctx.onstatechange = () => record(`ctx-${ctx.state}`);
   const source = ctx.createMediaStreamSource(stream);
   // ponytail: ScriptProcessorNode 는 폐기 예정이지만 실험엔 충분. 앱에선 네이티브 녹음으로 대체.
   const node = ctx.createScriptProcessor(16384, 1, 1);
   node.onaudioprocess = (ev) => {
     const buf = ev.inputBuffer.getChannelData(0);
     const db = peakDb(buf);
+    frames++; maxDb = Math.max(maxDb, db);
     const results = classifier.classify(buf, SAMPLE_RATE);
     for (const r of results) onFrame(r.classifications[0].categories, db);
   };
