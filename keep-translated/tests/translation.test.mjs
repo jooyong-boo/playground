@@ -23,8 +23,15 @@ function fakeEngine() {
         async translate(text) {
           calls.push(text);
           root.dataset.calls = JSON.stringify(calls);
+          if (text === 'Retry old now.') {
+            await new Promise(resolve => setTimeout(resolve, 120));
+            throw Error('busy');
+          }
+          if (text === 'Retry fresh now.') await new Promise(resolve => setTimeout(resolve, 200));
           if (text === 'Delayed') await new Promise(resolve => setTimeout(resolve, 400));
           if (text === 'Try again' && calls.filter(t => t === text).length === 1) throw Error('busy');
+          const result = JSON.parse(root.dataset.translations || '{}')[text];
+          if (result) return result;
           return '한글 ' + text;
         },
         destroy() {},
@@ -245,4 +252,147 @@ test('[task:keep-translated:T-02] 페이지 클릭이 필요하면 안내하고 
   await popup.locator('#status').filter({ hasText: /페이지.*클릭/ }).waitFor();
   await page.locator('article').click();
   await waitFor('p', '한글 Comment');
+});
+
+test('[task:keep-translated-paragraph:T-01] 문장 전체를 읽고 한국어 어순에 맞춰 링크를 배치한다', async () => {
+  await page.evaluate(() => {
+    document.querySelector('p').innerHTML = 'I bought this <a href="/product">keyboard</a> yesterday.';
+    document.documentElement.dataset.translations = JSON.stringify({
+      'I bought this keyboard yesterday.': '어제 이 키보드를 샀어요.',
+      'I bought this [keyboard] yesterday.': '어제 이 [키보드]를 샀습니다.',
+      keyboard: '건반',
+    });
+  });
+  await toggle();
+  await waitFor('p', '어제 이 키보드를 샀어요.');
+  assert.equal(await page.locator('p a').innerText(), '키보드');
+  assert.ok((await calls()).includes('I bought this keyboard yesterday.'));
+});
+
+test('[task:keep-translated-paragraph:T-02] 링크와 강조는 원래 요소로 남고 인라인 코드는 번역기에 보내지 않는다', async () => {
+  await page.evaluate(() => {
+    document.querySelector('p').innerHTML = 'Read <a href="/docs">the guide</a> and <strong>then</strong> run <code>npm ci</code>.';
+    window.link = document.querySelector('a');
+    link.onclick = event => { event.preventDefault(); window.visited = link.pathname; };
+    document.documentElement.dataset.translations = JSON.stringify({
+      'Read the guide and then run ZXQA.': '안내서를 읽고 그다음에 ZXQA를 실행하세요.',
+      'Read [the guide] and «then» run 【ZXQA】.': '[안내서]를 읽고 «그다음에» 【ZXQA】를 실행하세요.',
+    });
+  });
+  await toggle();
+  await waitFor('p', '안내서를 읽고 그다음에 npm ci를 실행하세요.');
+  assert.equal(await page.locator('strong').innerText(), '그다음에');
+  assert.equal(await page.locator('code').innerText(), 'npm ci');
+  assert.equal(await page.locator('a').innerText(), '안내서');
+  await page.locator('a').click();
+  assert.deepEqual(await page.evaluate(() => [link === document.querySelector('a'), visited]), [true, '/docs']);
+  assert.ok(!(await calls()).some(text => text.includes('npm ci')));
+});
+
+test('[task:keep-translated-paragraph:T-03] 새 댓글의 링크만 바뀌어도 전체 문맥을 갱신하고 최신 원문을 복원한다', async () => {
+  await toggle();
+  await waitFor('p', '한글 Comment');
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<p id="reply">Try <a href="/a">one</a> now.</p>'));
+  await waitFor('#reply', '한글 Try one now.');
+  await page.evaluate(() => document.querySelector('#reply a').firstChild.data = 'two');
+  await waitFor('#reply', '한글 Try two now.');
+  assert.ok((await calls()).includes('Try two now.'));
+  await toggle();
+  assert.equal(await page.locator('#reply').innerHTML(), 'Try <a href="/a">two</a> now.');
+});
+
+test('[task:keep-translated-paragraph:T-03] 번역한 일반 문장에 링크를 덧붙여도 원문으로 묶고 끄면 중복 없이 복원한다', async () => {
+  await page.evaluate(() => document.querySelector('p').firstChild.data += ' ');
+  await toggle();
+  await waitFor('p', '한글 Comment ');
+  await page.evaluate(() => document.querySelector('p').insertAdjacentHTML('beforeend', '<a href="/edit">edit</a>.'));
+  await page.waitForFunction(() => JSON.parse(document.documentElement.dataset.calls).includes('Comment edit.'));
+  await waitFor('p', '한글 Comment edit.');
+  await toggle();
+  assert.equal(await page.locator('p').innerHTML(), 'Comment <a href="/edit">edit</a>.');
+});
+
+test('[task:keep-translated-paragraph:T-02] 번역기가 코드 자리표시자를 중복하면 문장에 노출하지 않는다', async () => {
+  await page.evaluate(() => {
+    document.querySelector('p').innerHTML = 'Use <code>npm ci</code> now.';
+    document.documentElement.dataset.translations = JSON.stringify({
+      'Use ZXQA now.': 'ZXQA 대신 ZXQA를 쓰세요.',
+      'Use [ZXQA] now.': 'ZXQA 대신 [ZXQA]를 쓰세요.',
+    });
+  });
+  await toggle();
+  await page.waitForFunction(() => /[가-힣]/.test(document.querySelector('p').textContent));
+  assert.doesNotMatch(await page.locator('p').innerText(), /ZXQA/);
+  assert.equal(await page.locator('code').innerText(), 'npm ci');
+});
+
+test('[task:keep-translated-paragraph:T-03] 문단의 상위 편집기가 닫히면 번역이 다시 시작된다', async () => {
+  await page.evaluate(() => document.body.innerHTML = '<div><p>See <b>more</b> now.</p></div>');
+  await toggle();
+  await waitFor('p', '한글 See more now.');
+  await page.evaluate(() => document.querySelector('div').contentEditable = 'true');
+  await waitFor('p', 'See more now.');
+  await page.evaluate(() => document.querySelector('div').contentEditable = 'false');
+  await waitFor('p', '한글 See more now.');
+});
+
+test('[task:keep-translated-paragraph:T-01] 문두 링크 앞에 한국어가 생겨도 원래 링크를 유지하고 추가된 글은 끌 때 제거한다', async () => {
+  await page.evaluate(() => {
+    document.querySelector('p').innerHTML = '<a href="/guide">The guide</a> can be found here.';
+    document.documentElement.dataset.translations = JSON.stringify({
+      'The guide can be found here.': '여기에서 안내서를 찾을 수 있습니다.',
+      '[The guide] can be found here.': '여기에서 [안내서]를 찾을 수 있습니다.',
+    });
+  });
+  await toggle();
+  await waitFor('p', '여기에서 안내서를 찾을 수 있습니다.');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('p a').innerText(), '안내서');
+  await toggle();
+  assert.equal(await page.locator('p').innerHTML(), '<a href="/guide">The guide</a> can be found here.');
+  assert.equal(await page.locator('p').evaluate(el => el.childNodes.length), 2);
+});
+
+test('[task:keep-translated-paragraph:T-03] 이전 문단의 마지막 재시도 실패가 다음 문단의 번역을 취소하지 않는다', async () => {
+  await page.evaluate(() => document.querySelector('p').innerHTML = 'Retry <b>old</b> now.');
+  await toggle();
+  await page.waitForFunction(() => JSON.parse(document.documentElement.dataset.calls || '[]')
+    .filter(t => t === 'Retry old now.').length === 3);
+  await page.evaluate(() => document.querySelector('p b').textContent = 'fresh');
+  await waitFor('p', '한글 Retry fresh now.');
+});
+
+test('[task:keep-translated-paragraph:T-03] 번역 결과가 링크로 시작해도 페이지 정규화 후 원문이 사라지지 않는다', async () => {
+  await page.evaluate(() => {
+    document.querySelector('p').innerHTML = 'Read <a href="/docs">the guide</a> now.';
+    document.documentElement.dataset.translations = JSON.stringify({
+      'Read the guide now.': '안내서를 지금 읽으세요.',
+      'Read [the guide] now.': '[안내서]를 지금 읽으세요.',
+    });
+  });
+  await toggle();
+  await page.waitForFunction(() => document.querySelector('p').innerText.trim() === '안내서를 지금 읽으세요.');
+  await page.evaluate(() => document.querySelector('p').normalize());
+  await toggle();
+  assert.equal(await page.locator('p').innerHTML(), 'Read <a href="/docs">the guide</a> now.');
+});
+
+test('[task:keep-translated-paragraph:T-01] 서식 순서가 뒤집힌 한국어에서도 링크와 강조를 맞게 연결하고 원래 순서로 복원한다', async () => {
+  const html = 'I gave <strong>the book</strong> to <a href="/sam">Sam</a> yesterday.';
+  await page.evaluate(source => {
+    document.querySelector('p').innerHTML = source;
+    window.sam = document.querySelector('a');
+    document.documentElement.dataset.translations = JSON.stringify({
+      'I gave the book to Sam yesterday.': '어제 샘에게 책을 줬어요.',
+      'I gave [the book] to «Sam» yesterday.': '어제 «샘»에게 [책]을 줬어요.',
+    });
+  }, html);
+  await toggle();
+  await waitFor('p', '어제 샘에게 책을 줬어요.');
+  await page.waitForTimeout(240);
+  assert.equal(await page.locator('a').innerText(), '샘');
+  assert.equal(await page.locator('strong').innerText(), '책');
+  assert.ok(await page.evaluate(() => window.sam === document.querySelector('p').firstElementChild));
+  await toggle();
+  assert.equal(await page.locator('p').innerHTML(), html);
 });
