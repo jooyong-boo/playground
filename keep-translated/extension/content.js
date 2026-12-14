@@ -6,6 +6,8 @@
   const excluded = [
     'head', 'script', 'style', 'noscript', 'template', 'svg', 'math', 'canvas', 'iframe',
     'input', 'textarea', 'select', 'option', 'pre', 'code', 'kbd', 'samp', 'var',
+    // Mentions can be non-editable islands inside a user's draft.
+    '[contenteditable=""]', '[contenteditable="true" i]', '[contenteditable="plaintext-only" i]',
     '[role="textbox"]', '[translate="no" i]', '.notranslate', '.skiptranslate',
   ].join(',');
   let current;

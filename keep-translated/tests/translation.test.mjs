@@ -185,7 +185,7 @@ test('[task:keep-translated:T-08] 끄면 최신 원문을 보존하고 처리 �
 
 test('[task:keep-translated:T-09] 입력 영역, 코드, 제외 영역과 그 자식은 요청에서도 제외한다', async () => {
   await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', `
-    <input value="Input"><textarea>Draft</textarea><div contenteditable><p>Typing</p></div>
+    <input value="Input"><textarea>Draft</textarea><div contenteditable><p>Typing</p><span contenteditable="false">@Alice</span></div>
     <pre>Block</pre><code>Code</code><div translate="no"><b>Skip</b></div>
     <span class="notranslate">Hidden</span><i>한글만</i>`));
   await toggle();
@@ -193,7 +193,7 @@ test('[task:keep-translated:T-09] 입력 영역, 코드, 제외 영역과 그 �
   await page.waitForTimeout(200);
   assert.deepEqual((await calls()).sort(), ['Article', 'Comment']);
   assert.equal(await page.locator('input').inputValue(), 'Input');
-  assert.equal(await page.locator('[contenteditable]').textContent(), 'Typing');
+  assert.equal(await page.locator('div[contenteditable]').textContent(), 'Typing@Alice');
 });
 
 test('[task:keep-translated:T-08] 임시로 떼어 둔 댓글도 끈 뒤 다시 붙이면 원문이다', async () => {
