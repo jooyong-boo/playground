@@ -140,7 +140,18 @@
     return { values, order: Array.from({ length: count }, (_, i) => i) };
   }
 
-  function watch(model, signal) {
+  // Chrome exposes no page-translation event. Only act while both markers
+  // agree, and never treat a Korean page alone as a translated page.
+  function nativeOn() {
+    const html = document.documentElement;
+    return html.classList.contains('translated-ltr') && /^ko(-|$)/i.test(html.lang);
+  }
+
+  function watch(getModel, signal, assist, initial = []) {
+    const waitingForClick = new Map();
+    const currentParts = new WeakMap();
+    const boxless = new Set();
+    const pending = new Map();
     const cache = new Map();
     const originals = new WeakMap();
     const visible = new WeakSet();
@@ -148,21 +159,53 @@
     let active = 0;
     let batch;
 
+    function cancel(key) {
+      clearTimeout(pending.get(key));
+      pending.delete(key);
+      currentParts.delete(key);
+      waitingForClick.delete(key);
+      queued.delete(key);
+    }
+
     function restore(node) {
       const saved = originals.get(node);
       if (saved && node.data === saved.value) node.data = saved.source;
       originals.delete(node);
-      queued.delete(node);
+      cancel(node);
     }
 
-    function cached(text) {
-      if (cache.has(text)) return cache.get(text);
-      const job = translate(model, text).catch(error => {
-        cache.delete(text);
-        throw error;
-      });
+    // Only pair an unambiguous single text replacement with Chrome's
+    // translated wrapper. Never persist page text outside this document.
+    function remember({ target, removedNodes, addedNodes, previousSibling, nextSibling }) {
+      // Chrome inserts its wrapper beside the original, then removes the
+      // original. A page may also replace both in a single mutation.
+      const wrapper = target.firstChild;
+      if (!wrapper || !(addedNodes[0] === wrapper ||
+          (!addedNodes.length && (previousSibling === wrapper || nextSibling === wrapper)))) return;
+      if (removedNodes.length !== 1 || removedNodes[0].nodeType !== Node.TEXT_NODE ||
+          target.childNodes.length !== 1 || !wrapper.matches?.('font[dir="auto"]') ||
+          protectedText(target)) return;
+      const source = removedNodes[0].data.trim();
+      const result = target.textContent.trim();
+      if (!/[a-z]/i.test(source) || /[가-힣]/.test(source) || !/[가-힣]/.test(result)) return;
+      store(source, result);
+    }
+
+    function store(text, job) {
       cache.set(text, job);
       if (cache.size > 1500) cache.delete(cache.keys().next().value);
+    }
+
+    async function cached(text) {
+      if (cache.has(text)) return cache.get(text);
+      const model = await getModel();
+      if (signal.aborted) throw signal.reason;
+      if (cache.has(text)) return cache.get(text);
+      const job = translate(model, text).catch(error => {
+        if (cache.get(text) === job) cache.delete(text);
+        throw error;
+      });
+      store(text, job);
       return job;
     }
 
@@ -226,13 +269,24 @@
       if (!group) return;
       undoLayout(root);
       groups.delete(root);
-      queued.delete(root);
+      cancel(root);
       for (const part of group) if (part && !part.token) restore(part.node);
     }
 
     function enqueue(key, target, parts) {
-      if (visible.has(target)) queued.set(key, { target, parts });
-      else viewport.observe(target);
+      if (!visible.has(target)) return viewport.observe(target);
+      if (pending.has(key)) return;
+      currentParts.set(key, parts);
+      if (!assist || (parts.length === 1 && typeof cache.get(parts[0].source.trim()) === 'string')) {
+        queued.set(key, { target, parts });
+        return;
+      }
+      pending.set(key, setTimeout(() => {
+        pending.delete(key);
+        if (!visible.has(target) || !valid(key, parts)) return;
+        queued.set(key, { target, parts });
+        drain();
+      }, 3000));
     }
 
     function queueText(node) {
@@ -241,11 +295,12 @@
       if (originals.get(node)?.value === node.data) return;
       originals.delete(node);
       if (!/[a-z]/i.test(node.data)) return;
+      if (assist && (/[가-힣]/.test(node.data) || node.parentElement.closest('font[dir="auto"]'))) return;
       const root = block(node);
       if (root) {
         if (groups.has(root)) return;
         const parts = paragraph(root, originalText);
-        if (parts) {
+        if (parts && !(assist && parts.some(p => p && /[가-힣]/.test(p.source)))) {
           if (visible.has(root)) groups.set(root, parts);
           enqueue(root, root, parts);
           return;
@@ -255,7 +310,7 @@
     }
 
     function valid(key, parts) {
-      if (signal.aborted || !key.isConnected) return false;
+      if (signal.aborted || !key.isConnected || (assist && (!nativeOn() || currentParts.get(key) !== parts))) return false;
       if (parts.length > 1 && groups.get(key) !== parts) return false;
       if (parts.length === 1 && groups.has(block(key))) return false;
       return parts.every(p => !p || (p.node.isConnected && originalText(p.node) === p.source &&
@@ -280,7 +335,11 @@
             }
           }
           return;
-        } catch {
+        } catch (error) {
+          if (assist && error.name === 'NotAllowedError' && valid(key, parts)) {
+            waitingForClick.set(key, { target: parts.length === 1 ? key.parentElement : key, parts });
+            return;
+          }
           // A transient failure must not restart successful translations.
         }
       }
@@ -301,19 +360,45 @@
       }
     }
 
-    const viewport = new IntersectionObserver(entries => {
-      for (const { target, isIntersecting, boundingClientRect } of entries) {
-        // A display:contents wrapper never intersects, even when its text is visible.
-        if (isIntersecting || (!boundingClientRect.width && getComputedStyle(target).display === 'contents')) {
-          visible.add(target);
-          if (block(target) === target && paragraph(target, originalText)) scan(target);
-          else target.childNodes.forEach(queueText);
-        } else {
-          visible.delete(target);
+    function visibility(target, shown) {
+      if (shown) {
+        visible.add(target);
+        if (block(target) === target && paragraph(target, originalText)) scan(target);
+        else target.childNodes.forEach(queueText);
+      } else {
+        visible.delete(target);
+        if (assist) {
+          if (pending.has(target)) invalidate(target);
+          target.childNodes.forEach(cancel);
         }
       }
+    }
+
+    // display:contents has no box for IntersectionObserver. Only those
+    // elements need a text range check when the viewport moves.
+    function checkBoxless() {
+      for (const target of boxless) {
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        const r = range.getBoundingClientRect();
+        const shown = r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+        if (shown !== visible.has(target)) visibility(target, shown);
+      }
       drain();
-    }, { rootMargin: '180px' });
+    }
+
+    const viewport = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting, boundingClientRect } of entries) {
+        if (!boundingClientRect.width && getComputedStyle(target).display === 'contents') {
+          if (assist) boxless.add(target);
+          else visibility(target, true);
+        } else {
+          boxless.delete(target);
+          visibility(target, isIntersecting);
+        }
+      }
+      checkBoxless();
+    }, { rootMargin: assist ? '0px' : '180px' });
 
     const changes = new MutationObserver(handleChanges);
     function handleChanges(records) {
@@ -326,9 +411,12 @@
           invalidate(root);
           dirty.add(root);
         }
-        if (record.type === 'characterData') queueText(record.target);
-        else if (record.type === 'attributes') scan(record.target);
+        if (record.type === 'characterData') {
+          cancel(record.target);
+          queueText(record.target);
+        } else if (record.type === 'attributes') scan(record.target);
         else {
+          if (assist) remember(record);
           record.removedNodes.forEach(node => {
             if (!node.isConnected) walk(node, forget);
           });
@@ -336,6 +424,7 @@
         }
       }
       dirty.forEach(scan);
+      if (boxless.size && records.some(r => r.attributeName === "hidden")) checkBoxless();
       // Let the page finish rendering. Even a cache hit must yield to the
       // browser when a framework immediately writes the original back.
       if (queued.size && !batch) {
@@ -347,6 +436,7 @@
       if (node.nodeType === Node.TEXT_NODE) restore(node);
       else if (node.nodeType === Node.ELEMENT_NODE) {
         invalidate(node);
+        boxless.delete(node);
         viewport.unobserve(node);
         visible.delete(node);
       }
@@ -380,45 +470,120 @@
       changes.disconnect();
       viewport.disconnect();
       clearTimeout(batch);
+      pending.forEach(clearTimeout);
+      pending.clear();
+      waitingForClick.clear();
+      boxless.clear();
       queued.clear();
       cache.clear();
       for (const root of layouts.keys()) undoLayout(root);
       walk(document, restore);
     }, { once: true });
+    if (assist) {
+      window.addEventListener('scroll', checkBoxless, { signal, capture: true, passive: true });
+      window.addEventListener('resize', checkBoxless, { signal });
+      initial.forEach(remember);
+    }
     observe(document);
     scan(document.body);
+    return () => {
+      for (const [key, item] of waitingForClick) queued.set(key, item);
+      waitingForClick.clear();
+      drain();
+    };
   }
 
-  function start() {
+  function start(mode = 'local') {
     if (current) return;
     const session = new AbortController();
     current = session;
-    const { signal } = session;
-    session.state = 'preparing';
-    async function prepare() {
-      try {
-        const model = await Translator.create({
-          ...languages,
-          monitor(monitor) {
-            monitor.addEventListener('downloadprogress', event => {
-              session.state = 'downloading';
-              session.percent = Math.round(event.loaded * 100);
-            });
-          },
-        });
-        if (signal.aborted) return model.destroy();
-        signal.addEventListener('abort', () => model.destroy(), { once: true });
-        watch(model, signal);
-        session.state = 'running';
-      } catch (error) {
-        if (signal.aborted) return;
-        if (error.name === 'NotAllowedError') {
-          session.state = 'activate';
-          document.addEventListener('click', prepare, { once: true, capture: true, signal });
-        } else session.state = 'error';
+    session.mode = mode;
+    const assist = mode === 'assist';
+    let run;
+
+    function begin(initial) {
+      const { signal } = run = new AbortController();
+      let loading, retry;
+      function getModel() {
+        if (signal.aborted) return Promise.reject(signal.reason);
+        return loading ??= prepare();
+      }
+
+      async function prepare() {
+        session.state = 'preparing';
+        try {
+          const model = await Translator.create({
+            ...languages,
+            signal,
+            monitor(monitor) {
+              monitor.addEventListener('downloadprogress', event => {
+                if (signal.aborted) return;
+                session.state = 'downloading';
+                session.percent = Math.round(event.loaded * 100);
+              });
+            },
+          });
+          if (signal.aborted) {
+            model.destroy();
+            throw signal.reason;
+          }
+          signal.addEventListener('abort', () => model.destroy(), { once: true });
+          session.state = assist ? 'assisting' : 'running';
+          return model;
+        } catch (error) {
+          if (!signal.aborted) {
+            if (error.name === 'NotAllowedError') {
+              session.state = 'activate';
+              document.addEventListener('click', () => {
+                loading = null;
+                if (assist) {
+                  session.state = 'assisting';
+                  retry();
+                } else startLocal();
+              }, { once: true, capture: true, signal });
+            } else session.state = 'error';
+          }
+          throw error;
+        }
+      }
+
+      function startLocal() {
+        getModel().then(() => {
+          if (!signal.aborted) watch(getModel, signal, false);
+        }, () => {});
+      }
+      if (assist) {
+        session.state = 'assisting';
+        retry = watch(getModel, signal, true, initial);
+      } else startLocal();
+    }
+
+    function sync(records) {
+      if (!assist || nativeOn()) {
+        if (!run) {
+          marker.disconnect();
+          if (assist) marker.observe(document.documentElement, { attributeFilter: ['class', 'lang'] });
+          begin(records);
+        }
+      } else {
+        run?.abort();
+        run = null;
+        session.state = 'waiting';
+        // Initial page translation can replace the text in the very same
+        // mutation batch as the language change.
+        marker.observe(document.body, { childList: true, subtree: true });
       }
     }
-    prepare();
+
+    const marker = new MutationObserver(records => {
+      if (records.some(r => r.type === 'attributes')) sync(records);
+    });
+    if (assist) marker.observe(document.documentElement, { attributeFilter: ['class', 'lang'] });
+    session.signal.addEventListener('abort', () => {
+      marker.disconnect();
+      run?.abort();
+    }, { once: true });
+    sync();
   }
 
   globalThis.keepTranslated = {
@@ -428,9 +593,9 @@
       current = null;
     },
     async status() {
-      if (current) return { enabled: true, state: current.state, percent: current.percent };
+      if (current) return { enabled: true, mode: current.mode, state: current.state, percent: current.percent };
       const state = await globalThis.Translator?.availability(languages).catch(() => 'unavailable');
-      return { enabled: false, state: state || 'unavailable' };
+      return { enabled: false, native: nativeOn(), state: state || 'unavailable' };
     },
   };
 })();

@@ -1,3 +1,4 @@
+const mode = document.querySelector('#mode');
 const toggle = document.querySelector('#toggle');
 const always = document.querySelector('#always');
 const message = document.querySelector('#status');
@@ -7,21 +8,28 @@ let target, pattern, id, enabled, timer;
 async function control(command) {
   const [frame] = await chrome.scripting.executeScript({
     target,
-    func: async command => {
+    func: async (command, mode) => {
       const controller = globalThis.keepTranslated;
-      if (command === 'start') controller.start();
+      if (command === 'start') controller.start(mode);
       if (command === 'stop') controller.stop();
       return controller.status();
     },
-    args: [command],
+    args: [command, mode.value],
   });
   return frame.result;
 }
 
 function render(status) {
   enabled = status.enabled;
-  const { state, percent } = status;
+  if (status.mode) mode.value = status.mode;
+  mode.disabled = enabled;
+  const assist = mode.value === 'assist';
+  const { percent } = status;
+  const state = !enabled && assist ? 'ready' : status.state;
   const labels = {
+    ready: ['꺼짐', '보조를 켜고 크롬에서 이 페이지를 한국어로 번역하세요. 3초 뒤에도 남은 영어만 기기에서 번역합니다.'],
+    waiting: ['대기 중', '페이지를 우클릭해 한국어로 번역하세요. 크롬 번역이 시작되면 자동으로 보완합니다.'],
+    assisting: ['보조 중', '구글 번역을 유지하고 3초 뒤에도 남은 영어만 기기에서 번역합니다.'],
     available: ['꺼짐', '이 페이지의 글과 새로 나타나는 댓글을 기기에서 번역합니다.'],
     downloadable: ['준비 필요', '첫 사용 시 언어 모델을 다운로드합니다. 번역 켜기를 눌러 주세요.'],
     downloading: ['다운로드 중', '언어 모델을 다운로드하고 있어요. ' + (percent == null ? '잠시 기다려 주세요.' : percent + '%')],
@@ -33,13 +41,13 @@ function render(status) {
   };
   const [label, description] = labels[state] || labels.unavailable;
   badge.textContent = label;
-  badge.classList.toggle('on', state === 'running');
+  badge.classList.toggle('on', state === 'running' || state === 'assisting');
   if (message.textContent !== description) message.textContent = description;
-  toggle.textContent = enabled ? '번역 끄기' : '번역 켜기';
+  toggle.textContent = (assist ? '보조' : '번역') + (enabled ? ' 끄기' : ' 켜기');
   toggle.classList.toggle('on', enabled);
   toggle.disabled = state === 'unavailable';
   always.disabled = toggle.disabled && !always.checked;
-  if (['preparing', 'downloading', 'activate'].includes(state)) {
+  if (['preparing', 'downloading', 'activate', 'waiting', 'assisting'].includes(state)) {
     timer = setTimeout(() => control('status').then(render).catch(blocked), 500);
   }
 }
@@ -47,7 +55,7 @@ function render(status) {
 function blocked() {
   badge.textContent = '사용 불가';
   message.textContent = '일반 웹페이지에서 사용하세요. 페이지를 이동했다면 팝업을 다시 열어 주세요.';
-  toggle.disabled = always.disabled = true;
+  mode.disabled = toggle.disabled = always.disabled = true;
 }
 
 async function disableAlways(status) {
@@ -60,7 +68,7 @@ async function disableAlways(status) {
 
 async function change(siteSetting) {
   clearTimeout(timer);
-  toggle.disabled = always.disabled = true;
+  mode.disabled = toggle.disabled = always.disabled = true;
   try {
     if (siteSetting && always.checked) {
       if (!await chrome.permissions.request({ origins: [pattern] })) {
@@ -70,7 +78,7 @@ async function change(siteSetting) {
         return;
       }
       await chrome.scripting.registerContentScripts([{
-        id, matches: [pattern], js: ['content.js', 'auto.js'], persistAcrossSessions: true,
+        id, matches: [pattern], js: ['content.js', mode.value === 'assist' ? 'assist.js' : 'auto.js'], persistAcrossSessions: true,
       }]);
       render(await control('start'));
     } else if (siteSetting) {
@@ -98,7 +106,10 @@ async function init() {
   await chrome.scripting.executeScript({ target, files: ['content.js'] });
   toggle.onclick = () => change(false);
   always.onchange = () => change(true);
-  render(await control('status'));
+  const status = await control('status');
+  if (scripts[0]?.js.includes('assist.js') || (!scripts.length && status.native)) mode.value = 'assist';
+  mode.onchange = () => control('status').then(render).catch(blocked);
+  render(status);
 }
 
 init().catch(blocked);

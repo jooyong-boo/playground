@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "번역 유지",
-  "version": "1.1.0",
-  "description": "새로 나타난 영어 글과 댓글도 한국어로 번역합니다.",
+  "minimum_chrome_version": "138",
+  "version": "1.2.0",
+  "description": "크롬의 한국어 페이지 번역에서 빠진 영어 글과 댓글을 보완하거나, 기기에서 직접 번역합니다.",
   "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
   "action": { "default_popup": "popup.html" },
   "permissions": ["activeTab", "scripting"],

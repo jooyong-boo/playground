@@ -13,7 +13,14 @@ function fakeEngine() {
   const calls = [];
   self.Translator = {
     availability: async () => root.dataset.model || 'available',
-    async create({ sourceLanguage, targetLanguage }) {
+    async create({ sourceLanguage, targetLanguage, signal }) {
+      root.dataset.created = String(Number(root.dataset.created || 0) + 1);
+      if (root.dataset.slowOpen) {
+        await new Promise((resolve, reject) => signal?.addEventListener('abort', () => {
+          root.dataset.cancelled = 'yes';
+          reject(signal.reason);
+        }, { once: true }));
+      }
       if (root.dataset.needsClick && !root.dataset.clicked) {
         document.addEventListener('click', () => { root.dataset.clicked = 'yes'; }, { capture: true, once: true });
         throw new DOMException('Click first', 'NotAllowedError');
@@ -34,7 +41,7 @@ function fakeEngine() {
           if (result) return result;
           return '한글 ' + text;
         },
-        destroy() {},
+        destroy() { root.dataset.destroyed = "yes"; },
       };
     },
   };
@@ -395,4 +402,230 @@ test('[task:keep-translated-paragraph:T-01] 서식 순서가 뒤집힌 한국어
   assert.ok(await page.evaluate(() => window.sam === document.querySelector('p').firstElementChild));
   await toggle();
   assert.equal(await page.locator('p').innerHTML(), html);
+});
+
+// Simulate the browser's page translation separately from the fallback API.
+const selectAssist = () => popup.locator('#mode').selectOption('assist', { timeout: 900 });
+async function assist() {
+  await selectAssist();
+  await toggle();
+  await popup.locator('#toggle.on').waitFor();
+}
+async function nativeOn() {
+  await page.evaluate(() => {
+    document.documentElement.lang = 'ko';
+    document.documentElement.classList.add('translated-ltr');
+    document.querySelector('article').innerHTML = '<font dir="auto"><font dir="auto">본문</font></font>';
+  });
+}
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const modelCount = () => page.evaluate(() => Number(document.documentElement.dataset.created || 0));
+
+test('[task:keep-translated-assist:T-01] 사이트에 저장한 보조 방식은 새로고침 후에도 원문에서 대기한다', async () => {
+  await selectAssist();
+  await popup.locator('#always').check();
+  await popup.locator('#toggle.on').waitFor();
+  await page.reload();
+  await openPopup();
+  await popup.locator('#always:checked').waitFor();
+  assert.equal(await popup.locator('#mode').inputValue(), 'assist');
+  assert.equal(await page.locator('article').textContent(), 'Article');
+  await nativeOn();
+  await page.waitForFunction(() => document.querySelector('p').textContent === '한글 Comment', null, {timeout:5500});
+  await openPopup();
+  await popup.locator('#toggle.on').waitFor();
+  await toggle();
+  await popup.locator('#toggle:not(.on)').waitFor();
+  assert.equal(await popup.locator('#always').isChecked(), false);
+});
+
+test('[task:keep-translated-assist:T-02] 기본 번역 대기와 번역이 끝난 문단에는 기기 모델을 열지 않는다', async () => {
+  await assist();
+  await pause(3200);
+  assert.equal(await modelCount(), 0);
+  assert.equal(await page.locator('p').textContent(), 'Comment');
+  await nativeOn();
+  await page.evaluate(() => document.querySelector('p').innerHTML = '<font dir="auto">Chrome 댓글</font>');
+  await pause(3300);
+  assert.equal(await modelCount(), 0);
+  assert.equal(await page.locator('p').textContent(), 'Chrome 댓글');
+});
+
+test('[task:keep-translated-assist:T-03] 확인한 크롬 번역을 같은 원문에 즉시 복원하며 모델을 쓰지 않는다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.querySelector('p').innerHTML = '<font dir="auto"><font dir="auto">댓글</font></font>');
+  await pause(180);
+  await page.evaluate(() => document.querySelector('p').outerHTML = '<p>Comment</p>');
+  await waitFor('p', '댓글');
+  assert.equal(await modelCount(), 0);
+  await toggle();
+  await waitFor('p', 'Comment');
+  assert.equal(await page.locator('article').textContent(), '본문');
+});
+
+test('[task:keep-translated-assist:T-04] 화면에 들어온 댓글만 3초를 기다린 뒤 보완한다', async () => {
+  await page.evaluate(() => document.querySelector('p').style.marginTop = '3000px');
+  await assist();
+  await nativeOn();
+  await pause(3200);
+  assert.equal(await modelCount(), 0);
+  await page.bringToFront();
+  await page.locator('p').scrollIntoViewIfNeeded();
+  await pause(2700);
+  assert.equal(await modelCount(), 0);
+  await waitFor('p', '한글 Comment');
+  assert.deepEqual(await calls(), ['Comment']);
+  assert.equal(await modelCount(), 1);
+});
+
+test('[task:keep-translated-assist:T-05] 대기 중 끝난 크롬 번역과 처리 중 교체된 글은 덮어쓰지 않는다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend','<aside>Delayed</aside>'));
+  await pause(240);
+  await page.evaluate(() => document.querySelector('p').textContent = '크롬이 번역한 댓글');
+  await page.waitForFunction(() => document.documentElement.dataset.calls?.includes('Delayed'), null, {timeout:5000});
+  await page.evaluate(() => document.querySelector('aside').firstChild.data = 'Different');
+  await pause(580);
+  assert.equal(await page.locator('aside').textContent(), 'Different');
+  assert.equal(await page.locator('p').textContent(), '크롬이 번역한 댓글');
+  assert.deepEqual(await calls(), ['Delayed']);
+});
+
+test('[task:keep-translated-assist:T-06] 입력과 코드 및 제외 문구는 보조 번역에도 보내지 않는다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend',
+    '<textarea>Draft</textarea><div contenteditable>Reply</div><pre>Command</pre><code>Code</code><span translate="no">Skip</span>'));
+  await page.waitForFunction(() => document.querySelector('p').textContent === '한글 Comment', null, {timeout:5500});
+  assert.deepEqual(await calls(), ['Comment']);
+  assert.equal(await page.locator('div').textContent(), 'Reply');
+});
+
+test('[task:keep-translated-assist:T-07] 원문 보기와 보조 끄기는 확장 번역만 복원하고 모델을 종료한다', async () => {
+  await assist();
+  for (const action of ['original', 'stop']) {
+    await nativeOn();
+    await page.waitForFunction(() => document.querySelector('p').textContent === '한글 Comment', null, {timeout:5500});
+    await page.evaluate(() => delete document.documentElement.dataset.destroyed);
+    if (action === 'original') await page.evaluate(() => document.documentElement.classList.remove('translated-ltr'));
+    else await toggle();
+    await waitFor('p', 'Comment');
+    assert.equal(await page.locator('article').textContent(), '본문');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.destroyed), 'yes');
+  }
+  await pause(3200);
+  assert.equal(await modelCount(), 2);
+  assert.equal(await page.locator('p').textContent(), 'Comment');
+});
+
+test('[task:keep-translated-assist:T-04] 자체 영역이 없는 댓글도 화면에 보일 때부터 기다린다', async () => {
+  await page.evaluate(() => {
+    document.querySelector('p').style.display = 'contents';
+    document.querySelector('p').insertAdjacentHTML('beforebegin', '<div style="height:3200px"></div>');
+  });
+  await assist();
+  await nativeOn();
+  await pause(3300);
+  assert.equal(await modelCount(), 0);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForFunction(() => document.querySelector('p').textContent === '한글 Comment', null, {timeout:5000});
+});
+
+test('[task:keep-translated-assist:T-02] 모델 다운로드를 기다리는 동안 번역이 끝나면 클릭해도 모델을 열지 않는다', async () => {
+  await page.evaluate(() => document.documentElement.dataset.needsClick = 'yes');
+  await assist();
+  await nativeOn();
+  await popup.locator('#status').filter({ hasText: /페이지 안을 한 번 클릭/ }).waitFor({timeout:5500});
+  await page.evaluate(() => document.querySelector('p').textContent = '이미 완료된 번역');
+  await page.locator('article').click();
+  await pause(300);
+  assert.equal(await modelCount(), 1);
+  assert.equal(await page.locator('p').textContent(), '이미 완료된 번역');
+});
+
+test('[task:keep-translated-assist:T-04] 기기에서 번역했던 문장도 다시 나타나면 크롬 번역을 먼저 기다린다', async () => {
+  await assist();
+  await nativeOn();
+  await page.waitForFunction(() => document.querySelector('p').textContent === '한글 Comment', null, {timeout:5200});
+  await page.evaluate(() => document.querySelector('p').outerHTML = '<p>Comment</p>');
+  await pause(300);
+  assert.equal(await page.locator('p').textContent(), 'Comment');
+  await page.evaluate(() => document.querySelector('p').innerHTML = '<font dir="auto">댓글</font>');
+  await pause(3100);
+  assert.equal(await page.locator('p').textContent(), '댓글');
+});
+
+test('[task:keep-translated-assist:T-03] 번역 시작과 동시에 교체한 문장을 기억하고 직전에 사라진 다른 글과 혼동하지 않는다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => {
+    const p = document.querySelector('p');
+    p.textContent = 'New';
+    p.innerHTML = '<font dir="auto">새 글</font>';
+  });
+  await page.evaluate(() => {
+    document.querySelector('article').textContent = 'Article';
+    document.querySelector('p').textContent = 'Comment';
+  });
+  await pause(400);
+  assert.equal(await page.locator('p').textContent(), 'Comment');
+  assert.equal(await page.locator('article').textContent(), '본문');
+});
+
+test('[task:keep-translated-assist:T-05] 처리 중 같은 노드가 다른 글을 거쳐 원래 문자로 바뀌어도 다시 3초를 기다린다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.querySelector('p').textContent = 'Delayed');
+  await page.waitForFunction(() => document.documentElement.dataset.calls?.includes('Delayed'), null, {timeout:5500});
+  await page.evaluate(() => document.querySelector('p').firstChild.data = 'Other');
+  await pause(80);
+  await page.evaluate(() => document.querySelector('p').firstChild.data = 'Delayed');
+  await pause(500);
+  assert.equal(await page.locator('p').textContent(), 'Delayed');
+});
+
+test('[task:keep-translated-assist:T-01] 다시 연 팝업에서 보조를 끄고 단독 번역으로 전환한다', async () => {
+  await assist();
+  await openPopup();
+  await popup.locator('#toggle.on').waitFor();
+  await toggle();
+  await popup.locator('#mode').selectOption('local');
+  await popup.locator('#toggle').filter({ hasText: '번역 켜기' }).waitFor();
+  await toggle();
+  await waitFor('p', '한글 Comment');
+});
+
+test('[task:keep-translated-assist:T-04] 숨겨진 답글을 펼치면 자체 영역이 없는 글도 보완한다', async () => {
+  await page.evaluate(() => document.querySelector('p').outerHTML =
+    '<section hidden><span style="display:contents">Reply</span></section>');
+  await assist();
+  await nativeOn();
+  await pause(300);
+  await page.evaluate(() => document.querySelector('section').hidden = false);
+  await page.waitForFunction(() => document.querySelector('span').textContent === '한글 Reply', null, {timeout:5000});
+});
+
+test('[task:keep-translated-assist:T-03] 늦은 기기 번역 실패가 새로 기억한 크롬 번역을 지우지 않는다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.querySelector('p').textContent = 'Retry old now.');
+  await page.waitForFunction(() => document.documentElement.dataset.calls?.includes('Retry old now.'), null, {timeout:5000});
+  await page.evaluate(() => document.querySelector('p').innerHTML = '<font dir="auto">댓글</font>');
+  await pause(300);
+  await page.evaluate(() => document.querySelector('p').textContent = 'Retry old now.');
+  await waitFor('p', '댓글');
+  assert.equal((await calls()).length, 1);
+});
+
+test('[task:keep-translated-assist:T-07] 기기 모델을 여는 도중 보조를 끄면 생성도 취소된다', async () => {
+  await page.evaluate(() => document.documentElement.dataset.slowOpen = 'yes');
+  await assist();
+  await nativeOn();
+  await page.waitForFunction(() => document.documentElement.dataset.created, null, {timeout:5000});
+  await toggle();
+  await popup.locator('#toggle:not(.on)').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.cancelled), 'yes');
+  assert.deepEqual(await calls(), []);
 });

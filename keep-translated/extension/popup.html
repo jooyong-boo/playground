@@ -18,11 +18,15 @@
     </header>
     <section>
       <div class="pair">영어 <span aria-hidden="true">→</span> 한국어</div>
+      <select id="mode" aria-label="번역 방식" disabled>
+        <option value="assist">구글 번역 보조</option>
+        <option value="local" selected>기기에서 단독 번역</option>
+      </select>
       <p id="status" role="status">이 페이지에서 번역할 수 있는지 확인하고 있어요.</p>
       <button id="toggle" disabled>번역 켜기</button>
     </section>
     <label>
-      <span>이 사이트 항상 번역<small id="site"></small></span>
+      <span>이 사이트에서 항상 사용<small id="site"></small></span>
       <input id="always" type="checkbox" role="switch" disabled>
     </label>
   </main>
