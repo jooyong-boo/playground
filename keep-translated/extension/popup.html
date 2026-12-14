@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>번역 유지</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <rect width="32" height="32" rx="10" fill="#106457"/>
+        <path d="M6 10h13m-7-3v3m4 0c-1 5-4 8-9 10m2-7 6 6m1 6 5-13 5 13m-8-4h6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1>번역 유지</h1>
+      <span id="badge">확인 중</span>
+    </header>
+    <section>
+      <div class="pair">영어 <span aria-hidden="true">→</span> 한국어</div>
+      <p id="status" role="status">이 페이지에서 번역할 수 있는지 확인하고 있어요.</p>
+      <button id="toggle" disabled>번역 켜기</button>
+    </section>
+    <label>
+      <span>이 사이트 항상 번역<small id="site"></small></span>
+      <input id="always" type="checkbox" role="switch" disabled>
+    </label>
+  </main>
+</body>
+</html>

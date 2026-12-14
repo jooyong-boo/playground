@@ -1,0 +1,22 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #f5f7f6; color: #182923; font: 14px/1.5 system-ui, sans-serif }
+main { width: 326px; margin: auto; padding: 18px }
+header, label, .pair { display: flex; align-items: center; gap: 10px }
+h1 { margin: 0; font-size: 17px; letter-spacing: -.5px }
+#badge { margin-left: auto; color: #576461; background: #e6ebe8; padding: 3px 9px; font-size: 12px; font-weight: 600; border-radius: 24px }
+#badge.on { background: #d4f3e5; color: #12624f }
+section { margin: 17px 0; border: 1px solid #e0e6e3; border-radius: 16px; padding: 16px; background: white }
+.pair { font-size: 18px; font-weight: 650 }
+.pair span { color: #658079; font-weight: 400 }
+p { font-size: 13px; min-height: 39px; margin: 6px 0 14px; color: #53625f; word-break: keep-all }
+button { width: 100%; font: inherit; font-weight: 650; color: white; background: #106457; border: 0; padding: 11px; border-radius: 10px; cursor: pointer }
+button:hover { background: #094e44 }
+button.on { color: #154e44; background: #e7f2ef }
+button.on:hover { background: #d9ebe6 }
+:disabled { opacity: .55; cursor: default }
+label { justify-content: space-between; font-weight: 600; padding: 0 4px; cursor: pointer }
+small { display: block; max-width: 215px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #586965; font-weight: 400; margin-top: 2px }
+input { appearance: none; border-radius: 22px; width: 38px; height: 22px; background: #b7c3c0; padding: 3px; cursor: pointer; margin: 0 }
+input::before { display: block; content: ''; width: 16px; height: 16px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #173f3644 }
+input:checked { background: #106457 }
+input:checked::before { transform: translateX(16px) }
