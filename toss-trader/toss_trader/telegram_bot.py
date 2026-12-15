@@ -95,8 +95,8 @@ def _set_limit(store, args: list[str]) -> str:
     value = _parse_limit(name, raw)
     if value is None:
         return BAD_LIMIT
-    store.limit_set(name, str(value))
-    return f"{name} = {value} 로 바꿨습니다."
+    store.limit_set(name, format(value, "f"))
+    return f"{name} = {format(value, 'f')} 로 바꿨습니다."
 
 
 def _rules_text(store) -> str:
@@ -191,7 +191,7 @@ class Menu:
         value = _parse_limit(name, text)
         if value is None:
             return BAD_LIMIT + " 다시 보내 주세요.", [[("취소", "lim:cancel")]]
-        self.store.limit_set(name, str(value))
+        self.store.limit_set(name, format(value, "f"))
         self._waiting = None
         return f"{LIMIT_LABELS[name]} = {format(value, ',')} 로 바꿨습니다.", []
 

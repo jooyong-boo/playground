@@ -186,3 +186,9 @@ async def test_check_network_error_blocks_and_notifies(fake_toss, store, notifie
     assert await orders.confirm(order_id, 777) == "blocked"
     assert fake_toss.calls_to(POST_ORDERS) == []
     assert "차단" in notifier.texts[-1]
+
+
+async def test_setlimit_normalizes_exponent(fake_toss, client, store):
+    """[task:toss-trader:T-17] `/setlimit` 에 1e6 같은 지수 표기를 보내도 일반 숫자(1000000)로 저장한다."""
+    await handle_command("/setlimit per_order_krw 1e6", 777, store, client, 777)
+    assert store.limits()["per_order_krw"] == "1000000"

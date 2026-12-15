@@ -188,7 +188,9 @@ class OrderService:
         currency = "KRW" if kr else "USD"
         power = Decimal((await self.client.get("/api/v1/buying-power", {"currency": currency}, account=True))["cashBuyingPower"])
         rate = Decimal(1) if kr else fx
-        if est > power * rate:
+        fees = await self.client.get("/api/v1/commissions", account=True) or []
+        fee = next((Decimal(f["commissionRate"]) for f in fees if f.get("marketCountry") == ("KR" if kr else "US")), Decimal(0))
+        if est * (1 + fee) > power * rate:
             reasons.append(f"매수가능금액 부족: 필요 약 {est / rate:,.2f} {currency} > 가능 {power:,.2f} {currency}"
                            + ("" if kr else " (토스 앱에서 달러로 환전해 두어야 함)"))
 

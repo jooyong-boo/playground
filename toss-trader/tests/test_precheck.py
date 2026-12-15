@@ -65,8 +65,11 @@ async def test_sell_blocked_when_already_listed(fake_toss, store, notifier, orde
     assert fake_toss.calls_to("GET /api/v1/sellable-quantity")[-1].url.params["symbol"] == "005930"
 
 
-async def test_buy_exactly_buying_power_allowed(fake_toss, store, notifier, orders):
-    """[task:toss-trader:T-32] 예상 금액이 매수가능금액과 정확히 같으면 통과한다(넘을 때만 막는다)."""
+async def test_buy_power_includes_commission(fake_toss, store, notifier, orders):
+    """[task:toss-trader:T-32] 매수가능금액 비교에 계좌 수수료율(/commissions)을 더한다. 72,000원 × (1+0.00015) = 72,010.8원."""
     set_limits(store)
-    fake_toss.set(BUYING_POWER, {"result": {"currency": "KRW", "cashBuyingPower": "72000"}})
+    fake_toss.set(BUYING_POWER, {"result": {"currency": "KRW", "cashBuyingPower": "72010"}})
+    short = await orders.request(_intent("005930", "BUY", "1", "72000"))
+    assert short["state"] == "blocked" and any("매수가능금액 부족" in r for r in short["reasons"])
+    fake_toss.set(BUYING_POWER, {"result": {"currency": "KRW", "cashBuyingPower": "72011"}})
     assert (await orders.request(_intent("005930", "BUY", "1", "72000")))["state"] == "awaiting_confirm"
