@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
-from .analysis import is_kr, usd_krw
+from .analysis import is_kr, trading_day, usd_krw
 from .orders import OrderIntent
 from .toss import IpBlocked, TossError
 
@@ -111,13 +111,12 @@ class Watcher:
     async def _evaluate_rules(self, rules: list[dict], prices: dict, is_open: dict, now: datetime) -> None:
         if self.orders is None:
             return
-        day = now.date().isoformat()
         for rule in rules:
             price = prices.get(rule["symbol"])
             if price is None or not is_open[market_of(rule["symbol"])] or not hit(rule["op"], price, Decimal(rule["price"])):
                 continue
             # 주문 전에 발동 기록부터 남긴다: 응답이 없거나 재시작해도 다시 발동하지 않게.
-            claimed = (self.store.rule_mark_fired_today(rule["id"], day) if rule["repeat"]
+            claimed = (self.store.rule_mark_fired_today(rule["id"], trading_day(rule["symbol"], now.timestamp())) if rule["repeat"]
                        else self.store.rule_set_state(rule["id"], "fired", from_states=("active",)))
             if not claimed:
                 continue

@@ -88,3 +88,25 @@ async def test_holding_cap_counts_open_orders(fake_toss, store, orders):
     result = await orders.check(_buy(qty="1", price="72000"))  # 7,200,000 + 72,000 + 72,000 > 7,300,000
     assert result.ok is False
     assert any("보유 상한" in r for r in result.reasons)
+
+
+async def test_daily_total_per_market_day(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 일일 총액은 국장·미장을 따로 센다. 미장 하루는 한국 자정이 아니라 미국 프리마켓 시작(뉴욕 04:00)에 바뀌어, 정규장 도중 초기화되지 않는다."""
+    from datetime import datetime, timedelta, timezone
+    kst = timezone(timedelta(hours=9))
+    set_limits(store, daily_total_krw=100_000)
+    fake_toss.set("GET /api/v1/exchange-rate", {"result": {"baseCurrency": "USD", "quoteCurrency": "KRW", "rate": "1300"}})
+    fake_toss.set("GET /api/v1/stocks", {"result": [stock_info("MSFT")]})
+
+    def placed(symbol, at):
+        order_id = store.order_add("chat", symbol, "BUY", {}, "52000" if symbol == "MSFT" else "72000", "submitted")
+        store.db.execute("UPDATE orders SET created_at=? WHERE id=?", (at.timestamp(), order_id))
+
+    placed("MSFT", datetime(2026, 12, 15, 23, 40, tzinfo=kst))   # 미국 정규장 중
+    placed("005930", datetime(2026, 12, 15, 14, 0, tzinfo=kst))  # 어제 국장
+    orders.now.t = datetime(2026, 12, 16, 0, 10, tzinfo=kst).timestamp()  # 같은 미국 정규장, 한국은 새 날
+
+    us = await orders.check(_buy("MSFT", qty="1", price="40"))  # 52,000 + 52,000 > 100,000
+    assert us.ok is False and any("일일 총액" in r for r in us.reasons)
+    kr = await orders.check(_buy())  # 국장은 새 날이고 미장 지출과 따로 센다
+    assert not any("일일 총액" in r for r in kr.reasons)

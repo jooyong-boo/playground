@@ -12,16 +12,14 @@ import uuid
 
 import httpx
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
 
-from .analysis import is_kr, usd_krw
+from .analysis import is_kr, trading_day, usd_krw
 from .toss import IpBlocked, TossError, UnknownOrderOutcome
 
 log = logging.getLogger(__name__)
 
-KST = timezone(timedelta(hours=9))
 LIMIT_NAMES = ("per_order_krw", "daily_total_krw", "per_symbol_holding_krw", "per_symbol_daily_buys", "per_tag_weight_pct")
 LIMIT_LABELS = {
     "per_order_krw": "1회 주문 상한(원)",
@@ -113,9 +111,6 @@ class OrderService:
         self.now = now
         self._lock = asyncio.Lock()
 
-    def _day_start(self) -> float:
-        today = datetime.fromtimestamp(self.now(), KST).replace(hour=0, minute=0, second=0, microsecond=0)
-        return today.timestamp()
 
     async def _last_price(self, symbol: str) -> Decimal:
         rows = await self.client.get("/api/v1/prices", {"symbols": symbol}) or []
@@ -158,8 +153,12 @@ class OrderService:
         if est > lim["per_order_krw"]:
             reasons.append(f"1회 주문 상한 초과: 예상 {est:,.0f}원 > {lim['per_order_krw']:,.0f}원")
 
-        today = [o for o in self.store.orders_since(self._day_start(), COUNTED_STATES)
-                 if o["id"] != exclude_order_id and (o["state"] != "submitting" or o["client_order_id"])]
+        # 국장·미장은 하루를 따로 센다(trading_day). 이틀 전부터 읽어 같은 시장·같은 하루만 남긴다.
+        now = self.now()
+        day, kr = trading_day(intent.symbol, now), is_kr(intent.symbol)
+        today = [o for o in self.store.orders_since(now - 2 * 86400, COUNTED_STATES)
+                 if o["id"] != exclude_order_id and (o["state"] != "submitting" or o["client_order_id"])
+                 and is_kr(o["symbol"]) == kr and trading_day(o["symbol"], o["created_at"]) == day]
         spent = sum((Decimal(o["est_krw"] or 0) for o in today if o["side"] == "BUY"), Decimal(0))
         if spent + est > lim["daily_total_krw"]:
             reasons.append(f"일일 총액 상한 초과: 오늘 {spent:,.0f}원 + 이번 {est:,.0f}원 > {lim['daily_total_krw']:,.0f}원")

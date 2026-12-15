@@ -1,13 +1,25 @@
 """분석 재료 계산. 판단(살지 팔지)은 AI 가 한다. 여기서는 숫자를 정확히 묶기만 한다."""
 import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any
+
+KST = timezone(timedelta(hours=9))
+NEW_YORK = ZoneInfo("America/New_York")
 
 UNTAGGED = "미분류"
 TX_PAGE_LIMIT = 100
 CANDLE_COUNT = 120
 FLOW_COUNT = 20
 KR_SYMBOL = re.compile(r"[0-9][0-9A-Z]{5}")
+
+
+def trading_day(symbol: str, ts: float) -> str:
+    """한도·규칙의 '하루'. 국장은 한국 날짜, 미장은 뉴욕 04:00(프리마켓 시작)에 바뀌어 정규장 도중 넘어가지 않는다."""
+    if is_kr(symbol):
+        return datetime.fromtimestamp(ts, KST).date().isoformat()
+    return (datetime.fromtimestamp(ts, NEW_YORK) - timedelta(hours=4)).date().isoformat()
 
 
 def is_kr(symbol: str) -> bool:
