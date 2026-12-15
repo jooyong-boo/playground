@@ -21,6 +21,7 @@ case "$1" in
   sync) [ "$state" = unlocked ] || exit 1; echo "Syncing complete." ;;
   get) [ "$state" = unlocked ] || {{ echo "Vault is locked." >&2; exit 1; }}
        [ "$3" = "slack-spellcheck-bot" ] && [ -f "$FAKE_NOTES" ] || {{ echo "Not found." >&2; exit 1; }}
+       [ -s "$FAKE_NOTES" ] || {{ echo "No notes available for this item." >&2; exit 1; }}  # 실제 bw 와 같게
        cat "$FAKE_NOTES" ;;
 esac
 """
@@ -114,7 +115,7 @@ OLD = "OLD=keep\n"
     [
         ("bw 미설치", {"PATH": "/usr/bin:/bin"}, "brew install bitwarden-cli"),
         ("로그인 안 됨", {"FAKE_STATE": "unauthenticated"}, "bw login"),
-        ("항목 없음", {"FAKE_NOTES": "/nonexistent"}, "보안 메모"),
+        ("항목 없음", {"FAKE_NOTES": "/nonexistent"}, "보안 메모가 없습니다"),
         ("메모 비어 있음", {"EMPTY": "1"}, "비어"),
     ],
 )
