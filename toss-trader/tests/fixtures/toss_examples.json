@@ -1,0 +1,1355 @@
+{
+ "POST /oauth2/token": {
+  "access_token": "eyJraWQiOiIyMDI2LTA0LTAxLWtleSIsImFsZyI6IlJTMjU2In0.eyJzdWIiOiJjXzAxSFhZWiJ9...",
+  "token_type": "Bearer",
+  "expires_in": 86400
+ },
+ "GET /api/v1/orderbook": {
+  "result": {
+   "timestamp": "2026-03-25T09:30:00.123+09:00",
+   "currency": "KRW",
+   "asks": [
+    {
+     "price": "72300",
+     "volume": "1200"
+    },
+    {
+     "price": "72200",
+     "volume": "3400"
+    },
+    {
+     "price": "72100",
+     "volume": "8500"
+    }
+   ],
+   "bids": [
+    {
+     "price": "72000",
+     "volume": "5200"
+    },
+    {
+     "price": "71900",
+     "volume": "4100"
+    },
+    {
+     "price": "71800",
+     "volume": "2700"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/prices": {
+  "result": [
+   {
+    "symbol": "005930",
+    "timestamp": "2026-03-25T09:30:00.123+09:00",
+    "lastPrice": "72000",
+    "currency": "KRW"
+   }
+  ]
+ },
+ "GET /api/v1/trades": {
+  "result": [
+   {
+    "price": "72000",
+    "volume": "120",
+    "timestamp": "2026-03-25T09:30:42.000+09:00",
+    "currency": "KRW"
+   },
+   {
+    "price": "71900",
+    "volume": "50",
+    "timestamp": "2026-03-25T09:30:41.500+09:00",
+    "currency": "KRW"
+   },
+   {
+    "price": "72000",
+    "volume": "200",
+    "timestamp": "2026-03-25T09:30:40.800+09:00",
+    "currency": "KRW"
+   }
+  ]
+ },
+ "GET /api/v1/price-limits": {
+  "result": {
+   "timestamp": "2026-03-25T09:30:00.123+09:00",
+   "upperLimitPrice": "93000",
+   "lowerLimitPrice": "50400",
+   "currency": "KRW"
+  }
+ },
+ "GET /api/v1/candles": {
+  "result": {
+   "candles": [
+    {
+     "timestamp": "2026-03-25T00:00:00+09:00",
+     "openPrice": "71600",
+     "highPrice": "72300",
+     "lowPrice": "71500",
+     "closePrice": "72000",
+     "volume": "3521000",
+     "currency": "KRW"
+    },
+    {
+     "timestamp": "2026-03-24T00:00:00+09:00",
+     "openPrice": "71200",
+     "highPrice": "71800",
+     "lowPrice": "71000",
+     "closePrice": "71600",
+     "volume": "2984000",
+     "currency": "KRW"
+    }
+   ],
+   "nextBefore": "2026-03-24T00:00:00+09:00"
+  }
+ },
+ "GET /api/v1/stocks": {
+  "result": [
+   {
+    "symbol": "005930",
+    "name": "삼성전자",
+    "englishName": "SamsungElec",
+    "isinCode": "KR7005930003",
+    "market": "KOSPI",
+    "securityType": "STOCK",
+    "isCommonShare": true,
+    "status": "ACTIVE",
+    "currency": "KRW",
+    "listDate": "1975-06-11",
+    "delistDate": null,
+    "sharesOutstanding": "5919637922",
+    "leverageFactor": null,
+    "koreanMarketDetail": {
+     "liquidationTrading": false,
+     "nxtSupported": true,
+     "krxTradingSuspended": false,
+     "nxtTradingSuspended": false
+    }
+   },
+   {
+    "symbol": "AAPL",
+    "name": "애플",
+    "englishName": "APPLE INC",
+    "isinCode": "US0378331005",
+    "market": "NASDAQ",
+    "securityType": "STOCK",
+    "isCommonShare": true,
+    "status": "ACTIVE",
+    "currency": "USD",
+    "listDate": "1980-12-12",
+    "delistDate": null,
+    "sharesOutstanding": "14702703000",
+    "leverageFactor": null,
+    "koreanMarketDetail": null
+   }
+  ]
+ },
+ "GET /api/v1/stocks/all": {
+  "result": [
+   {
+    "symbol": "005930",
+    "name": "삼성전자",
+    "securityType": "STOCK",
+    "isCommonShare": true,
+    "isinCode": "KR7005930003"
+   },
+   {
+    "symbol": "069500",
+    "name": "KODEX 200",
+    "securityType": "ETF",
+    "isCommonShare": true,
+    "isinCode": "KR7069500007"
+   }
+  ]
+ },
+ "GET /api/v1/stocks/{symbol}/warnings": {
+  "result": [
+   {
+    "warningType": "OVERHEATED",
+    "exchange": "KRX",
+    "startDate": "2026-03-20",
+    "endDate": "2026-03-27"
+   },
+   {
+    "warningType": "VI_STATIC",
+    "exchange": "KRX",
+    "startDate": "2026-03-26",
+    "endDate": null
+   }
+  ]
+ },
+ "GET /api/v1/stocks/{symbol}/investor-trading": {
+  "result": {
+   "nextUntil": "2026-07-15",
+   "records": [
+    {
+     "date": "2026-07-17",
+     "updatedAt": "2026-07-17T14:35:08+09:00",
+     "individual": null,
+     "foreigner": {
+      "buyVolume": "2105300",
+      "sellVolume": "1985400",
+      "netBuyVolume": "119900"
+     },
+     "institution": {
+      "buyVolume": "910200",
+      "sellVolume": "1023400",
+      "netBuyVolume": "-113200",
+      "breakdown": null
+     },
+     "otherCorporation": null,
+     "foreignerHolding": null,
+     "cfd": null
+    },
+    {
+     "date": "2026-07-16",
+     "updatedAt": "2026-07-17T09:12:43+09:00",
+     "individual": {
+      "buyVolume": "8412300",
+      "sellVolume": "8120450",
+      "netBuyVolume": "291850"
+     },
+     "foreigner": {
+      "buyVolume": "4210500",
+      "sellVolume": "4530200",
+      "netBuyVolume": "-319700"
+     },
+     "institution": {
+      "buyVolume": "1953200",
+      "sellVolume": "1915300",
+      "netBuyVolume": "37900",
+      "breakdown": {
+       "financialInvestment": {
+        "buyVolume": "1203400",
+        "sellVolume": "1150200",
+        "netBuyVolume": "53200"
+       },
+       "insurance": {
+        "buyVolume": "45000",
+        "sellVolume": "52300",
+        "netBuyVolume": "-7300"
+       },
+       "trust": {
+        "buyVolume": "120500",
+        "sellVolume": "98700",
+        "netBuyVolume": "21800"
+       },
+       "privateEquityFund": {
+        "buyVolume": "210300",
+        "sellVolume": "187600",
+        "netBuyVolume": "22700"
+       },
+       "bank": {
+        "buyVolume": "15200",
+        "sellVolume": "12400",
+        "netBuyVolume": "2800"
+       },
+       "otherFinancialInstitution": {
+        "buyVolume": "8700",
+        "sellVolume": "11300",
+        "netBuyVolume": "-2600"
+       },
+       "pensionFund": {
+        "buyVolume": "350100",
+        "sellVolume": "402800",
+        "netBuyVolume": "-52700"
+       }
+      }
+     },
+     "otherCorporation": {
+      "buyVolume": "98200",
+      "sellVolume": "112400",
+      "netBuyVolume": "-14200"
+     },
+     "foreignerHolding": {
+      "holdingQuantity": "3012456789",
+      "limitQuantity": "5919637922",
+      "holdingRate": "0.5089"
+     },
+     "cfd": {
+      "buyBalanceQuantity": "1250000",
+      "buyBalanceRate": "0.0002",
+      "sellBalanceQuantity": "890000",
+      "sellBalanceRate": "0.0001"
+     }
+    }
+   ]
+  }
+ },
+ "GET /api/v1/stocks/{symbol}/program-trades": {
+  "result": {
+   "nextUntil": "2026-07-15",
+   "records": [
+    {
+     "date": "2026-07-17",
+     "arbitrage": {
+      "buyVolume": "152300",
+      "sellVolume": "183400",
+      "netBuyVolume": "-31100"
+     },
+     "nonArbitrage": {
+      "buyVolume": "1210500",
+      "sellVolume": "1105200",
+      "netBuyVolume": "105300"
+     }
+    },
+    {
+     "date": "2026-07-16",
+     "arbitrage": {
+      "buyVolume": "98700",
+      "sellVolume": "120400",
+      "netBuyVolume": "-21700"
+     },
+     "nonArbitrage": {
+      "buyVolume": "1350200",
+      "sellVolume": "1298400",
+      "netBuyVolume": "51800"
+     }
+    }
+   ]
+  }
+ },
+ "GET /api/v1/stocks/{symbol}/short-selling": {
+  "result": {
+   "nextUntil": "2026-07-14",
+   "records": [
+    {
+     "date": "2026-07-16",
+     "updatedAt": "2026-07-16T17:25:43+09:00",
+     "shortSellingVolume": "512300",
+     "shortSellingAmount": "41250000000",
+     "shortSellingVolumeRate": "0.03215",
+     "shortSellingAmountRate": "0.0318"
+    },
+    {
+     "date": "2026-07-15",
+     "updatedAt": "2026-07-15T17:26:02+09:00",
+     "shortSellingVolume": "423100",
+     "shortSellingAmount": "33980000000",
+     "shortSellingVolumeRate": "0.02871",
+     "shortSellingAmountRate": "0.0281"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/stocks/{symbol}/credit-trades": {
+  "result": {
+   "nextUntil": "2026-07-14",
+   "records": [
+    {
+     "date": "2026-07-16",
+     "updatedAt": "2026-07-17T02:35:00+09:00",
+     "marginLoan": {
+      "newQuantity": "125300",
+      "returnQuantity": "98200",
+      "balanceQuantity": "2513400",
+      "balanceRate": "0.0042",
+      "tradingRate": "0.09"
+     },
+     "stockLoan": {
+      "newQuantity": "5200",
+      "returnQuantity": "3100",
+      "balanceQuantity": "45200",
+      "balanceRate": "0.0001",
+      "tradingRate": "0.0004"
+     }
+    },
+    {
+     "date": "2026-07-15",
+     "updatedAt": "2026-07-16T02:34:12+09:00",
+     "marginLoan": {
+      "newQuantity": "110200",
+      "returnQuantity": "132400",
+      "balanceQuantity": "2486300",
+      "balanceRate": "0.0042",
+      "tradingRate": "0.085"
+     },
+     "stockLoan": {
+      "newQuantity": "4100",
+      "returnQuantity": "5300",
+      "balanceQuantity": "43100",
+      "balanceRate": "0.0001",
+      "tradingRate": "0.0003"
+     }
+    }
+   ]
+  }
+ },
+ "GET /api/v1/stocks/{symbol}/securities-lending": {
+  "result": {
+   "nextUntil": "2026-07-15",
+   "records": [
+    {
+     "date": "2026-07-17",
+     "updatedAt": "2026-07-17T19:03:21+09:00",
+     "executionQuantity": "210500",
+     "repaymentQuantity": "185300",
+     "balanceQuantity": "15234000",
+     "balanceAmount": "1218720000000"
+    },
+    {
+     "date": "2026-07-16",
+     "updatedAt": "2026-07-16T19:02:45+09:00",
+     "executionQuantity": "198200",
+     "repaymentQuantity": "201400",
+     "balanceQuantity": "15208800",
+     "balanceAmount": "1216704000000"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/exchange-rate": {
+  "result": {
+   "baseCurrency": "USD",
+   "quoteCurrency": "KRW",
+   "rate": "1380.5",
+   "midRate": "1375",
+   "basisPoint": "40",
+   "rateChangeType": "UP",
+   "validFrom": "2026-03-25T09:30:00+09:00",
+   "validUntil": "2026-03-25T09:31:00+09:00"
+  }
+ },
+ "GET /api/v1/market-calendar/KR": {
+  "result": {
+   "today": {
+    "date": "2026-03-25",
+    "integrated": {
+     "preMarket": {
+      "startTime": "2026-03-25T08:00:00+09:00",
+      "singlePriceAuctionStartTime": "2026-03-25T08:50:00+09:00",
+      "endTime": "2026-03-25T09:00:00+09:00"
+     },
+     "regularMarket": {
+      "startTime": "2026-03-25T09:00:00+09:00",
+      "singlePriceAuctionStartTime": "2026-03-25T15:20:00+09:00",
+      "endTime": "2026-03-25T15:30:00+09:00"
+     },
+     "afterMarket": {
+      "startTime": "2026-03-25T15:30:00+09:00",
+      "singlePriceAuctionEndTime": "2026-03-25T15:40:00+09:00",
+      "endTime": "2026-03-25T20:00:00+09:00"
+     }
+    }
+   },
+   "previousBusinessDay": {
+    "date": "2026-03-24",
+    "integrated": {
+     "preMarket": {
+      "startTime": "2026-03-24T08:00:00+09:00",
+      "singlePriceAuctionStartTime": "2026-03-24T08:50:00+09:00",
+      "endTime": "2026-03-24T09:00:00+09:00"
+     },
+     "regularMarket": {
+      "startTime": "2026-03-24T09:00:00+09:00",
+      "singlePriceAuctionStartTime": "2026-03-24T15:20:00+09:00",
+      "endTime": "2026-03-24T15:30:00+09:00"
+     },
+     "afterMarket": {
+      "startTime": "2026-03-24T15:30:00+09:00",
+      "singlePriceAuctionEndTime": "2026-03-24T15:40:00+09:00",
+      "endTime": "2026-03-24T20:00:00+09:00"
+     }
+    }
+   },
+   "nextBusinessDay": {
+    "date": "2026-03-26",
+    "integrated": {
+     "preMarket": {
+      "startTime": "2026-03-26T08:00:00+09:00",
+      "singlePriceAuctionStartTime": "2026-03-26T08:50:00+09:00",
+      "endTime": "2026-03-26T09:00:00+09:00"
+     },
+     "regularMarket": {
+      "startTime": "2026-03-26T09:00:00+09:00",
+      "singlePriceAuctionStartTime": "2026-03-26T15:20:00+09:00",
+      "endTime": "2026-03-26T15:30:00+09:00"
+     },
+     "afterMarket": {
+      "startTime": "2026-03-26T15:30:00+09:00",
+      "singlePriceAuctionEndTime": "2026-03-26T15:40:00+09:00",
+      "endTime": "2026-03-26T20:00:00+09:00"
+     }
+    }
+   }
+  }
+ },
+ "GET /api/v1/market-calendar/US": {
+  "result": {
+   "today": {
+    "date": "2026-03-25",
+    "dayMarket": {
+     "startTime": "2026-03-25T09:00:00+09:00",
+     "endTime": "2026-03-25T16:50:00+09:00"
+    },
+    "preMarket": {
+     "startTime": "2026-03-25T17:00:00+09:00",
+     "endTime": "2026-03-25T22:30:00+09:00"
+    },
+    "regularMarket": {
+     "startTime": "2026-03-25T22:30:00+09:00",
+     "endTime": "2026-03-26T05:00:00+09:00"
+    },
+    "afterMarket": {
+     "startTime": "2026-03-26T05:00:00+09:00",
+     "endTime": "2026-03-26T07:00:00+09:00"
+    }
+   },
+   "previousBusinessDay": {
+    "date": "2026-03-24",
+    "dayMarket": {
+     "startTime": "2026-03-24T09:00:00+09:00",
+     "endTime": "2026-03-24T16:50:00+09:00"
+    },
+    "preMarket": {
+     "startTime": "2026-03-24T17:00:00+09:00",
+     "endTime": "2026-03-24T22:30:00+09:00"
+    },
+    "regularMarket": {
+     "startTime": "2026-03-24T22:30:00+09:00",
+     "endTime": "2026-03-25T05:00:00+09:00"
+    },
+    "afterMarket": {
+     "startTime": "2026-03-25T05:00:00+09:00",
+     "endTime": "2026-03-25T07:00:00+09:00"
+    }
+   },
+   "nextBusinessDay": {
+    "date": "2026-03-26",
+    "dayMarket": {
+     "startTime": "2026-03-26T09:00:00+09:00",
+     "endTime": "2026-03-26T16:50:00+09:00"
+    },
+    "preMarket": {
+     "startTime": "2026-03-26T17:00:00+09:00",
+     "endTime": "2026-03-26T22:30:00+09:00"
+    },
+    "regularMarket": {
+     "startTime": "2026-03-26T22:30:00+09:00",
+     "endTime": "2026-03-27T05:00:00+09:00"
+    },
+    "afterMarket": {
+     "startTime": "2026-03-27T05:00:00+09:00",
+     "endTime": "2026-03-27T07:00:00+09:00"
+    }
+   }
+  }
+ },
+ "GET /api/v1/rankings": {
+  "result": {
+   "rankedAt": "2026-06-10T14:30:00+09:00",
+   "rankings": [
+    {
+     "rank": 1,
+     "symbol": "005930",
+     "currency": "KRW",
+     "price": {
+      "lastPrice": "56500",
+      "basePrice": "55800",
+      "changeRate": "0.0125"
+     },
+     "tradingVolume": "18432100",
+     "tradingAmount": "1041436650000"
+    },
+    {
+     "rank": 2,
+     "symbol": "000660",
+     "currency": "KRW",
+     "price": {
+      "lastPrice": "192500",
+      "basePrice": "190000",
+      "changeRate": "0.0131"
+     },
+     "tradingVolume": "4821300",
+     "tradingAmount": "927910250000"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/rankings/investor-trading": {
+  "result": {
+   "foreigner": {
+    "rankedAt": "2026-10-20T15:41:19+09:00",
+    "netBuyRankings": [
+     {
+      "rank": 1,
+      "symbol": "005930",
+      "currency": "KRW",
+      "netBuyAmount": "386487682000"
+     },
+     {
+      "rank": 2,
+      "symbol": "402340",
+      "currency": "KRW",
+      "netBuyAmount": "43100000000"
+     }
+    ],
+    "netSellRankings": [
+     {
+      "rank": 1,
+      "symbol": "000660",
+      "currency": "KRW",
+      "netSellAmount": "391201805000"
+     },
+     {
+      "rank": 2,
+      "symbol": "009150",
+      "currency": "KRW",
+      "netSellAmount": "139536061500"
+     }
+    ]
+   },
+   "institution": {
+    "rankedAt": "2026-10-20T15:37:30+09:00",
+    "netBuyRankings": [
+     {
+      "rank": 1,
+      "symbol": "353200",
+      "currency": "KRW",
+      "netBuyAmount": "29200000000"
+     },
+     {
+      "rank": 2,
+      "symbol": "068270",
+      "currency": "KRW",
+      "netBuyAmount": "28500000000"
+     }
+    ],
+    "netSellRankings": [
+     {
+      "rank": 1,
+      "symbol": "000660",
+      "currency": "KRW",
+      "netSellAmount": "93376868000"
+     },
+     {
+      "rank": 2,
+      "symbol": "005930",
+      "currency": "KRW",
+      "netSellAmount": "87898296000"
+     }
+    ]
+   },
+   "individual": {
+    "rankedAt": "2026-10-20T15:41:19+09:00",
+    "netBuyRankings": [
+     {
+      "rank": 1,
+      "symbol": "005930",
+      "currency": "KRW",
+      "netBuyAmount": "189300000000"
+     },
+     {
+      "rank": 2,
+      "symbol": "233740",
+      "currency": "KRW",
+      "netBuyAmount": "79000000000"
+     }
+    ],
+    "netSellRankings": [
+     {
+      "rank": 1,
+      "symbol": "005380",
+      "currency": "KRW",
+      "netSellAmount": "41200000000"
+     },
+     {
+      "rank": 2,
+      "symbol": "034020",
+      "currency": "KRW",
+      "netSellAmount": "31500000000"
+     }
+    ]
+   }
+  }
+ },
+ "GET /api/v1/market-indicators/prices": {
+  "result": [
+   {
+    "symbol": "KOSPI",
+    "timestamp": "2026-06-11T15:30:00+09:00",
+    "lastPrice": "2812.45"
+   },
+   {
+    "symbol": "KOSDAQ",
+    "timestamp": "2026-06-11T15:30:00+09:00",
+    "lastPrice": "845.32"
+   }
+  ]
+ },
+ "GET /api/v1/market-indicators/{symbol}/candles": {
+  "result": {
+   "candles": [
+    {
+     "timestamp": "2026-06-11T09:00:00+09:00",
+     "openPrice": "2798.32",
+     "highPrice": "2820.15",
+     "lowPrice": "2790.1",
+     "closePrice": "2812.45",
+     "volume": "542000000"
+    },
+    {
+     "timestamp": "2026-06-10T09:00:00+09:00",
+     "openPrice": "2785.6",
+     "highPrice": "2801.22",
+     "lowPrice": "2779.85",
+     "closePrice": "2798.1",
+     "volume": "498000000"
+    }
+   ],
+   "nextBefore": "2026-06-10T09:00:00+09:00"
+  }
+ },
+ "GET /api/v1/market-indicators/{symbol}/investor-trading": {
+  "result": {
+   "nextUntil": "2026-06-09",
+   "records": [
+    {
+     "date": "2026-06-11",
+     "updatedAt": "2026-06-11T18:10:00+09:00",
+     "individual": {
+      "buyAmount": "5200000000000",
+      "sellAmount": "5350000000000"
+     },
+     "foreigner": {
+      "buyAmount": "3800000000000",
+      "sellAmount": "3600000000000"
+     },
+     "institution": {
+      "buyAmount": "2100000000000",
+      "sellAmount": "2180000000000",
+      "breakdown": {
+       "financialInvestment": {
+        "buyAmount": "900000000000",
+        "sellAmount": "950000000000"
+       },
+       "insurance": {
+        "buyAmount": "150000000000",
+        "sellAmount": "140000000000"
+       },
+       "trust": {
+        "buyAmount": "280000000000",
+        "sellAmount": "300000000000"
+       },
+       "privateEquityFund": {
+        "buyAmount": "120000000000",
+        "sellAmount": "130000000000"
+       },
+       "bank": {
+        "buyAmount": "50000000000",
+        "sellAmount": "60000000000"
+       },
+       "otherFinancialInstitution": {
+        "buyAmount": "100000000000",
+        "sellAmount": "110000000000"
+       },
+       "pensionFund": {
+        "buyAmount": "500000000000",
+        "sellAmount": "490000000000"
+       }
+      }
+     },
+     "otherCorporation": {
+      "buyAmount": "450000000000",
+      "sellAmount": "420000000000"
+     }
+    },
+    {
+     "date": "2026-06-10",
+     "updatedAt": "2026-06-10T18:10:00+09:00",
+     "individual": {
+      "buyAmount": "4900000000000",
+      "sellAmount": "4800000000000"
+     },
+     "foreigner": {
+      "buyAmount": "3500000000000",
+      "sellAmount": "3700000000000"
+     },
+     "institution": {
+      "buyAmount": "2300000000000",
+      "sellAmount": "2250000000000",
+      "breakdown": {
+       "financialInvestment": {
+        "buyAmount": "1000000000000",
+        "sellAmount": "980000000000"
+       },
+       "insurance": {
+        "buyAmount": "160000000000",
+        "sellAmount": "150000000000"
+       },
+       "trust": {
+        "buyAmount": "300000000000",
+        "sellAmount": "290000000000"
+       },
+       "privateEquityFund": {
+        "buyAmount": "130000000000",
+        "sellAmount": "125000000000"
+       },
+       "bank": {
+        "buyAmount": "60000000000",
+        "sellAmount": "55000000000"
+       },
+       "otherFinancialInstitution": {
+        "buyAmount": "110000000000",
+        "sellAmount": "105000000000"
+       },
+       "pensionFund": {
+        "buyAmount": "540000000000",
+        "sellAmount": "545000000000"
+       }
+      }
+     },
+     "otherCorporation": {
+      "buyAmount": "400000000000",
+      "sellAmount": "350000000000"
+     }
+    }
+   ]
+  }
+ },
+ "GET /api/v1/sectors": {
+  "result": {
+   "sectors": [
+    {
+     "sectorId": "10",
+     "name": "IT 하드웨어",
+     "depth": 0,
+     "parentSectorId": null
+    },
+    {
+     "sectorId": "42",
+     "name": "스마트폰 부품",
+     "depth": 1,
+     "parentSectorId": "10"
+    },
+    {
+     "sectorId": "100",
+     "name": "반도체",
+     "depth": 1,
+     "parentSectorId": "10"
+    },
+    {
+     "sectorId": "103",
+     "name": "스마트폰 카메라",
+     "depth": 2,
+     "parentSectorId": "42"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/sectors/rankings": {
+  "result": {
+   "rankings": [
+    {
+     "rank": 1,
+     "sectorId": "100",
+     "name": "반도체",
+     "changeRate": "0.0179",
+     "tradingAmount": "2411000000000",
+     "marketCapitalization": "612000000000000",
+     "currency": "KRW"
+    },
+    {
+     "rank": 2,
+     "sectorId": "42",
+     "name": "스마트폰 부품",
+     "changeRate": "0.0123",
+     "tradingAmount": null,
+     "marketCapitalization": "9800000000000",
+     "currency": "KRW"
+    },
+    {
+     "rank": 3,
+     "sectorId": "10",
+     "name": "IT 하드웨어",
+     "changeRate": "0.0098",
+     "tradingAmount": "3105000000000",
+     "marketCapitalization": "998000000000000",
+     "currency": "KRW"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/sectors/{sectorId}": {
+  "result": {
+   "sectorId": "100",
+   "name": "반도체",
+   "depth": 1,
+   "parentSectorId": "10",
+   "summary": "반도체 설계·제조 전문 회사들",
+   "performance": {
+    "changeRates": [
+     {
+      "duration": "1d",
+      "changeRate": "0.0179"
+     },
+     {
+      "duration": "1w",
+      "changeRate": "0.0412"
+     },
+     {
+      "duration": "1mo",
+      "changeRate": "-0.0231"
+     },
+     {
+      "duration": "3mo",
+      "changeRate": "0.1188"
+     },
+     {
+      "duration": "6mo",
+      "changeRate": null
+     },
+     {
+      "duration": "1y",
+      "changeRate": "0.3542"
+     }
+    ]
+   }
+  }
+ },
+ "GET /api/v1/sectors/{sectorId}/stocks": {
+  "result": {
+   "stocks": [
+    {
+     "symbol": "005930",
+     "name": "삼성전자",
+     "volume": "18432100",
+     "tradingAmount": "1041436650000",
+     "marketCapitalization": "388035900000000",
+     "currency": "KRW"
+    },
+    {
+     "symbol": "000660",
+     "name": "SK하이닉스",
+     "volume": "4821300",
+     "tradingAmount": "927910250000",
+     "marketCapitalization": "140150000000000",
+     "currency": "KRW"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/sectors/{sectorId}/etfs": {
+  "result": {
+   "etfs": [
+    {
+     "symbol": "091160",
+     "name": "KODEX 반도체"
+    },
+    {
+     "symbol": "396500",
+     "name": "TIGER Fn반도체TOP10"
+    }
+   ]
+  }
+ },
+ "GET /api/v1/accounts": {
+  "result": [
+   {
+    "accountNo": "12345678901",
+    "accountSeq": 1,
+    "accountType": "BROKERAGE"
+   }
+  ]
+ },
+ "GET /api/v1/holdings": {
+  "result": {
+   "totalPurchaseAmount": {
+    "krw": "6500000",
+    "usd": "1553"
+   },
+   "marketValue": {
+    "amount": {
+     "krw": "7200000",
+     "usd": "1785"
+    },
+    "amountAfterCost": {
+     "krw": "7050000",
+     "usd": "1771.43"
+    }
+   },
+   "profitLoss": {
+    "amount": {
+     "krw": "700000",
+     "usd": "232"
+    },
+    "amountAfterCost": {
+     "krw": "550000",
+     "usd": "218.43"
+    },
+    "rate": "0.1179",
+    "rateAfterCost": "0.0983"
+   },
+   "dailyProfitLoss": {
+    "amount": {
+     "krw": "100000",
+     "usd": "25"
+    },
+    "rate": "0.0141"
+   },
+   "items": [
+    {
+     "symbol": "005930",
+     "name": "삼성전자",
+     "marketCountry": "KR",
+     "currency": "KRW",
+     "quantity": "100",
+     "lastPrice": "72000",
+     "averagePurchasePrice": "65000",
+     "marketValue": {
+      "purchaseAmount": "6500000",
+      "amount": "7200000",
+      "amountAfterCost": "7050000"
+     },
+     "profitLoss": {
+      "amount": "700000",
+      "amountAfterCost": "550000",
+      "rate": "0.1077",
+      "rateAfterCost": "0.0846"
+     },
+     "dailyProfitLoss": {
+      "amount": "100000",
+      "rate": "0.0141"
+     },
+     "cost": {
+      "commission": "14400",
+      "tax": "135600"
+     }
+    },
+    {
+     "symbol": "AAPL",
+     "name": "Apple Inc.",
+     "marketCountry": "US",
+     "currency": "USD",
+     "quantity": "10",
+     "lastPrice": "178.5",
+     "averagePurchasePrice": "155.3",
+     "marketValue": {
+      "purchaseAmount": "1553",
+      "amount": "1785",
+      "amountAfterCost": "1771.43"
+     },
+     "profitLoss": {
+      "amount": "232",
+      "amountAfterCost": "218.43",
+      "rate": "0.1494",
+      "rateAfterCost": "0.1406"
+     },
+     "dailyProfitLoss": {
+      "amount": "25",
+      "rate": "0.0142"
+     },
+     "cost": {
+      "commission": "3.57",
+      "tax": "10"
+     }
+    }
+   ]
+  }
+ },
+ "GET /api/v1/transactions": {
+  "result": {
+   "transactions": [
+    {
+     "transactionType": "BUY",
+     "marketCountry": "US",
+     "currency": "USD",
+     "symbol": "AAPL",
+     "assetClass": "STOCK",
+     "isinCode": "US0378331005",
+     "quantity": "3",
+     "filledPrice": "189.12",
+     "amount": "567.36",
+     "commission": "0.57",
+     "tax": "0",
+     "netAmount": "567.93",
+     "exchangeRate": "1386",
+     "settlementDate": "2026-10-01",
+     "settled": true,
+     "transactionTime": "2026-10-01T06:30:00+09:00",
+     "isCancellation": false
+    },
+    {
+     "transactionType": "SELL",
+     "marketCountry": "KR",
+     "currency": "KRW",
+     "symbol": "005930",
+     "assetClass": "STOCK",
+     "isinCode": "KR7005930003",
+     "quantity": "10",
+     "filledPrice": "71000",
+     "amount": "710000",
+     "commission": "1420",
+     "tax": "1420",
+     "netAmount": "707160",
+     "exchangeRate": null,
+     "settlementDate": "2026-09-30",
+     "settled": true,
+     "transactionTime": "2026-09-30T06:30:00+09:00",
+     "isCancellation": false
+    },
+    {
+     "transactionType": "SELL",
+     "marketCountry": "US",
+     "currency": "USD",
+     "symbol": "AAPL261218C00150000",
+     "assetClass": "OPTION",
+     "isinCode": null,
+     "quantity": "2",
+     "filledPrice": "1.35",
+     "amount": "270",
+     "commission": "0.27",
+     "tax": "0",
+     "netAmount": "269.73",
+     "exchangeRate": "1386",
+     "settlementDate": "2026-09-17",
+     "settled": true,
+     "transactionTime": "2026-09-17T06:30:00+09:00",
+     "isCancellation": false
+    },
+    {
+     "transactionType": "BUY",
+     "marketCountry": "KR",
+     "currency": "KRW",
+     "symbol": "005930",
+     "assetClass": "STOCK",
+     "isinCode": "KR7005930003",
+     "quantity": "10",
+     "filledPrice": "70000",
+     "amount": "700000",
+     "commission": "1400",
+     "tax": "0",
+     "netAmount": "701400",
+     "exchangeRate": null,
+     "settlementDate": "2026-09-15",
+     "settled": true,
+     "transactionTime": "2026-09-15T06:30:00+09:00",
+     "isCancellation": false
+    },
+    {
+     "transactionType": "BUY",
+     "marketCountry": "US",
+     "currency": "USD",
+     "symbol": null,
+     "assetClass": "BOND",
+     "isinCode": "US912810TV08",
+     "quantity": "1",
+     "filledPrice": "985",
+     "amount": "985",
+     "commission": "0",
+     "tax": "0",
+     "netAmount": "985",
+     "exchangeRate": "1382.1",
+     "settlementDate": "2026-09-02",
+     "settled": true,
+     "transactionTime": "2026-09-02T06:30:00+09:00",
+     "isCancellation": false
+    }
+   ],
+   "nextCursor": "D_Db56Cn9XadbOqBlwMKiiQbyDDRNM8KICIwZjRiXFNQedvrqps-NTYE_5cmoP6L",
+   "hasNext": true
+  }
+ },
+ "GET /api/v1/orders": {
+  "result": {
+   "orders": [
+    {
+     "orderId": "bAGzNvMOOTa5Uy0xVzYNbxDJ3Qpobwau4jDF3hyZZGWbpHm7wha8CFZc7aXVOWAl",
+     "symbol": "005930",
+     "side": "BUY",
+     "orderType": "LIMIT",
+     "timeInForce": "DAY",
+     "status": "PENDING",
+     "price": "70000",
+     "quantity": "10",
+     "orderAmount": null,
+     "currency": "KRW",
+     "orderedAt": "2026-03-29T09:30:00+09:00",
+     "canceledAt": null,
+     "execution": {
+      "filledQuantity": "0",
+      "averageFilledPrice": null,
+      "filledAmount": null,
+      "commission": null,
+      "tax": null,
+      "filledAt": null,
+      "settlementDate": null
+     }
+    },
+    {
+     "orderId": "RpP3_wtsiKe9btBvdendaHoBqOIY_Zb_xPkRfYaqCIvf2FXtMDv_mo7VnD7KB-ia",
+     "symbol": "AAPL",
+     "side": "SELL",
+     "orderType": "LIMIT",
+     "timeInForce": "DAY",
+     "status": "PARTIAL_FILLED",
+     "price": "185.5",
+     "quantity": "5",
+     "orderAmount": null,
+     "currency": "USD",
+     "orderedAt": "2026-03-29T10:00:00+09:00",
+     "canceledAt": null,
+     "execution": {
+      "filledQuantity": "2",
+      "averageFilledPrice": "185.25",
+      "filledAmount": "370.5",
+      "commission": "0.66",
+      "tax": "0",
+      "filledAt": "2026-03-29T10:00:05+09:00",
+      "settlementDate": null
+     }
+    }
+   ],
+   "nextCursor": null,
+   "hasNext": false
+  }
+ },
+ "POST /api/v1/orders": {
+  "result": {
+   "orderId": "0d5QIHjmtksbsmM-hBRAgP-ExI8iodGm9fAR5txelPfnMM8XQ_swoJdwL5RpGWMo",
+   "clientOrderId": "my-order-001"
+  }
+ },
+ "GET /api/v1/orders/{orderId}": {
+  "result": {
+   "orderId": "0d5QIHjmtksbsmM-hBRAgP-ExI8iodGm9fAR5txelPfnMM8XQ_swoJdwL5RpGWMo",
+   "symbol": "005930",
+   "side": "BUY",
+   "orderType": "LIMIT",
+   "timeInForce": "DAY",
+   "status": "FILLED",
+   "price": "70000",
+   "quantity": "10",
+   "orderAmount": null,
+   "currency": "KRW",
+   "orderedAt": "2026-03-28T09:30:00+09:00",
+   "canceledAt": null,
+   "execution": {
+    "filledQuantity": "10",
+    "averageFilledPrice": "70000",
+    "filledAmount": "700000",
+    "commission": "1400",
+    "tax": "0",
+    "filledAt": "2026-03-28T09:31:15+09:00",
+    "settlementDate": "2026-03-30"
+   }
+  }
+ },
+ "POST /api/v1/orders/{orderId}/modify": {
+  "result": {
+   "orderId": "5nfzdqmzfnAw3LFXWHPRy0UNi7y_WZlphJh5hRIsi25-NIfm_GtQgXima5QD2hUz"
+  }
+ },
+ "POST /api/v1/orders/{orderId}/cancel": {
+  "result": {
+   "orderId": "Kx9mTqR2vLwE7oPn3YhBjCf1dAsU6gZi8rNk4bWcXeJtMlSyDuQaHp5oVzI0FvRw"
+  }
+ },
+ "POST /api/v1/conditional-orders": {
+  "result": {
+   "conditionalOrderId": "gaZIG-dYMWil8AAXyPmlRg",
+   "clientOrderId": "my-order-001"
+  }
+ },
+ "GET /api/v1/conditional-orders": {
+  "result": {
+   "conditionalOrders": [
+    {
+     "conditionalOrderId": "gaZIG-dYMWil8AAXyPmlRg",
+     "type": "OCO",
+     "status": "WATCHING",
+     "symbol": "005930",
+     "market": "KR",
+     "quantity": "100",
+     "orderType": "LIMIT",
+     "expireDate": "2026-09-10",
+     "first": {
+      "type": "STOP",
+      "status": "WATCHING",
+      "orderSide": "SELL",
+      "triggerPrice": "305",
+      "targetProfitRate": null,
+      "orderPrice": "305",
+      "triggeredOrderId": null
+     },
+     "second": {
+      "type": "STOP",
+      "status": "WATCHING",
+      "orderSide": "SELL",
+      "triggerPrice": "295",
+      "targetProfitRate": null,
+      "orderPrice": "294.5",
+      "triggeredOrderId": null
+     },
+     "createdAt": "2026-06-12T09:00:00+09:00"
+    }
+   ],
+   "nextCursor": "bmV4dC1rZXk",
+   "hasNext": true
+  }
+ },
+ "GET /api/v1/conditional-orders/{conditionalOrderId}": {
+  "result": {
+   "conditionalOrderId": "gaZIG-dYMWil8AAXyPmlRg",
+   "type": "OCO",
+   "status": "WATCHING",
+   "symbol": "005930",
+   "market": "KR",
+   "quantity": "100",
+   "orderType": "LIMIT",
+   "expireDate": "2026-09-10",
+   "first": {
+    "type": "STOP",
+    "status": "WATCHING",
+    "orderSide": "SELL",
+    "triggerPrice": "305",
+    "targetProfitRate": null,
+    "orderPrice": "305",
+    "triggeredOrderId": null
+   },
+   "second": {
+    "type": "STOP",
+    "status": "WATCHING",
+    "orderSide": "SELL",
+    "triggerPrice": "295",
+    "targetProfitRate": null,
+    "orderPrice": "294.5",
+    "triggeredOrderId": null
+   },
+   "createdAt": "2026-06-12T09:00:00+09:00"
+  }
+ },
+ "DELETE /api/v1/conditional-orders/{conditionalOrderId}": null,
+ "POST /api/v1/conditional-orders/{conditionalOrderId}/modify": {
+  "result": {
+   "conditionalOrderId": "2lEct1uiAwlDtVA5KmgNcA"
+  }
+ },
+ "GET /api/v1/buying-power": {
+  "result": {
+   "currency": "KRW",
+   "cashBuyingPower": "5000000"
+  }
+ },
+ "GET /api/v1/sellable-quantity": {
+  "result": {
+   "sellableQuantity": "100"
+  }
+ },
+ "GET /api/v1/commissions": {
+  "result": [
+   {
+    "marketCountry": "KR",
+    "commissionRate": "0.00015",
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   },
+   {
+    "marketCountry": "US",
+    "commissionRate": "0.001",
+    "startDate": null,
+    "endDate": "2026-06-30"
+   }
+  ]
+ }
+}

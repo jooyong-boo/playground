@@ -1,6 +1,6 @@
 # Task: toss-trader 1단계 (토스증권 MCP 서버·알림·대화 주문·가격 규칙 자동 주문)
-- 상태: 초안
-- 확정:
+- 상태: 확정
+- 확정: boo 2026-12-15
 - 관련: docs/superpowers/specs/2026-12-15-toss-trader-design.md, docs/superpowers/plans/2026-12-15-toss-trader.md
 
 ## 완료 조건
