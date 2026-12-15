@@ -2,10 +2,11 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
-from .analysis import is_kr
-from .toss import IpBlocked
+from .analysis import is_kr, usd_krw
+from .orders import OrderIntent
+from .toss import IpBlocked, TossError
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,41 @@ class Watcher:
         await self._evaluate_rules(rules, prices, is_open, now)
 
     async def _evaluate_rules(self, rules: list[dict], prices: dict, is_open: dict, now: datetime) -> None:
-        """5단계에서 채운다."""
+        if self.orders is None:
+            return
+        day = now.date().isoformat()
+        for rule in rules:
+            price = prices.get(rule["symbol"])
+            if price is None or not is_open[market_of(rule["symbol"])] or not hit(rule["op"], price, Decimal(rule["price"])):
+                continue
+            # 주문 전에 발동 기록부터 남긴다: 응답이 없거나 재시작해도 다시 발동하지 않게.
+            claimed = (self.store.rule_mark_fired_today(rule["id"], day) if rule["repeat"]
+                       else self.store.rule_set_state(rule["id"], "fired", from_states=("active",)))
+            if not claimed:
+                continue
+            try:
+                intent = await self._rule_intent(rule, price)
+                if intent is not None:
+                    await self.orders.submit_rule(intent)
+            except IpBlocked:
+                raise
+            except TossError as exc:
+                await self.notifier.send(f"⛔ 자동 주문 실패(규칙 #{rule['id']}): {exc.code} {exc.message}")
+
+    async def _rule_intent(self, rule: dict, price: Decimal) -> OrderIntent | None:
+        """국내는 현재가 지정가, 미국은 시장가. 금액 규칙은 현재가로 주 수를 내림 계산한다.
+        ponytail: 미국 금액 규칙도 정수 주만 산다. 1주보다 작은 금액은 건너뛴다(소수점 매수는 정규장 금액 주문만 가능)."""
+        kr = is_kr(rule["symbol"])
+        if rule["quantity"]:
+            quantity = Decimal(rule["quantity"])
+        else:
+            unit_krw = price if kr else price * await usd_krw(self.client)
+            quantity = (Decimal(rule["amount_krw"]) / unit_krw).to_integral_value(rounding=ROUND_DOWN)
+        if quantity < 1:
+            await self.notifier.send(f"⏭ 규칙 #{rule['id']} 금액이 1주 가격({price})보다 작아 주문하지 않았습니다.")
+            return None
+        return OrderIntent(symbol=rule["symbol"], side=rule["side"], order_type="LIMIT" if kr else "MARKET",
+                           quantity=quantity, price=price if kr else None, source="rule", rule_id=rule["id"])
 
     async def run(self) -> None:
         while True:

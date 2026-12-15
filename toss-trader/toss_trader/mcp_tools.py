@@ -78,6 +78,39 @@ def _register_order_tools(server: MCPServer, client, store, orders) -> None:
     async def cancel_order(toss_order_id: str) -> dict:
         return {"data": await client.post(f"/api/v1/orders/{toss_order_id}/cancel", {})}
 
+    @tool(description=(
+        "가격 규칙 자동 주문 등록. 조건(op: '<=' 이하 / '>=' 이상, price)이 맞으면 확인 없이 한도 안에서 바로 주문한다. "
+        "등록하면 사용자 텔레그램에 [활성화] 버튼이 가고, 사용자가 눌러야 켜진다. "
+        "매수는 amount_krw(원) 또는 quantity(주), 매도는 quantity. repeat=false 면 한 번 발동 후 꺼진다(true 면 하루 한 번)."))
+    async def rule_add(symbol: str, op: Literal["<=", ">="], price: str, side: Literal["BUY", "SELL"],
+                       amount_krw: int | None = None, quantity: str | None = None, repeat: bool = False) -> dict:
+        try:
+            trigger = _price_or_none(price)
+            qty = _price_or_none(quantity)
+        except ValueError:
+            return _bad_price(f"{price} / {quantity}")
+        if (amount_krw is None) == (qty is None) or (side == "SELL" and qty is None) or (amount_krw is not None and amount_krw <= 0):
+            return {"error": "invalid-size", "message": "amount_krw(매수만) 또는 quantity 중 하나를 양수로 준다"}
+        if qty is not None and Decimal(qty) != Decimal(qty).to_integral_value():
+            return {"error": "invalid-size", "message": "규칙 수량은 정수 주만 된다"}
+        rule_id = store.rule_add(symbol=symbol, op=op, price=trigger, side=side,
+                                 amount_krw=str(amount_krw) if amount_krw is not None else None,
+                                 quantity=qty, repeat=int(repeat))
+        size = f"{amount_krw:,}원어치" if amount_krw is not None else f"{qty}주"
+        text = (f"🤖 자동 주문 규칙 등록 요청 #{rule_id}\n{symbol} 가격 {op} {trigger} 이면 "
+                f"{'매수' if side == 'BUY' else '매도'} {size}{' (하루 한 번 반복)' if repeat else ''}\n"
+                "켜면 조건이 맞을 때 확인 없이 한도 안에서 주문합니다.")
+        await orders.notifier.send(text, [("✅ 활성화", f"ra:{rule_id}"), ("❌ 거절", f"rn:{rule_id}")])
+        return {"data": {"rule_id": rule_id, "state": "pending", "note": "사용자가 텔레그램에서 [활성화]를 눌러야 켜진다."}}
+
+    @tool(description="가격 규칙 목록(pending=활성화 대기, active=켜짐, fired=발동 끝, off=꺼짐).")
+    async def rule_list() -> dict:
+        return {"data": store.rule_list()}
+
+    @tool(description="가격 규칙 끄기(켜는 것은 사용자가 텔레그램에서만 한다).")
+    async def rule_off(rule_id: int) -> dict:
+        return {"data": {"off": store.rule_set_state(rule_id, "off", from_states=("pending", "active"))}}
+
     @tool(description="현재 주문 한도 보기. 한도는 여기서 바꿀 수 없다(사용자가 텔레그램 /setlimit 으로만).")
     async def limits_view() -> dict:
         limits = store.limits()
