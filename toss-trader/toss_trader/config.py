@@ -42,3 +42,14 @@ def load(dotenv: Path = Path(".env")) -> Settings:
         db_path=get("DB_PATH", Settings.db_path),
         poll_seconds=int(get("POLL_SECONDS", "30")),
     )
+
+
+REQUIRED = {
+    "TOSS_CLIENT_ID": "toss_client_id", "TOSS_CLIENT_SECRET": "toss_client_secret",
+    "TELEGRAM_BOT_TOKEN": "telegram_bot_token", "TELEGRAM_CHAT_ID": "telegram_chat_id",
+    "MCP_LOGIN_PASSWORD": "mcp_login_password", "PUBLIC_HOST": "public_host",
+}
+
+
+def missing(settings: Settings) -> list[str]:
+    return [env for env, attr in REQUIRED.items() if not getattr(settings, attr)]

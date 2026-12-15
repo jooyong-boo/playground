@@ -39,8 +39,8 @@ def _safe(fn):
     return wrapper
 
 
-def build_server(client, store, orders=None, notifier=None) -> MCPServer:
-    server = MCPServer("toss-trader", instructions=INSTRUCTIONS)
+def build_server(client, store, orders=None, **server_kwargs) -> MCPServer:
+    server = MCPServer("toss-trader", instructions=INSTRUCTIONS, **server_kwargs)
     _register_read_tools(server, client, store)
     _register_watch_tools(server, store)
     if orders is not None:

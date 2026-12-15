@@ -116,3 +116,25 @@ async def handle_command(text: str, chat_id: int, store, client, allowed_chat_id
         changed = store.rule_set_state(int(args[0]), "off", from_states=("pending", "active"))
         return f"규칙 #{args[0]} 을(를) 껐습니다." if changed else "켜진 규칙이 아닙니다."
     return "명령: /limits, /setlimit <이름> <값>, /rules, /ruleoff <번호>, /resume"
+
+
+def register_handlers(app, orders, store, client, allowed_chat_id: int) -> None:
+    """python-telegram-bot Application 에 버튼·명령 처리기를 단다. 허용 chat 외에는 답하지 않는다."""
+    from telegram import Update
+    from telegram.ext import CallbackQueryHandler, ContextTypes, MessageHandler, filters
+
+    async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        reply = await handle_callback(query.data or "", query.message.chat_id, orders, store)
+        await query.answer()
+        if reply:
+            await query.edit_message_reply_markup(reply_markup=None)
+            await query.message.reply_text(reply)
+
+    async def on_command(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        reply = await handle_command(update.message.text or "", update.effective_chat.id, store, client, allowed_chat_id)
+        if reply:
+            await update.message.reply_text(reply)
+
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(filters.COMMAND & filters.Chat(allowed_chat_id), on_command))
