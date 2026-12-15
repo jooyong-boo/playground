@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 LIMIT_NAMES = ("per_order_krw", "daily_total_krw", "per_symbol_holding_krw", "per_symbol_daily_buys", "per_tag_weight_pct")
 LIMIT_LABELS = {
     "per_order_krw": "1회 주문 상한(원)",
-    "daily_total_krw": "하루 총 매수 상한(원)",
+    "daily_total_krw": "하루 총 매수 상한(원, 국장·미장 각각)",
     "per_symbol_holding_krw": "종목별 보유 상한(원, 앱 매수분 포함)",
     "per_symbol_daily_buys": "종목별 하루 매수 횟수",
     "per_tag_weight_pct": "태그별 비중 경고 기준(%)",
@@ -246,7 +246,9 @@ class OrderService:
             except httpx.HTTPError as exc:
                 result = LimitCheck(False, [f"한도 검사 중 통신 오류: {type(exc).__name__}"])
             if not result.ok:
-                self.store.order_update(order_id, state="blocked", reason="; ".join(result.reasons), est_krw=str(result.est_krw))
+                # 검사가 금액 계산 전에 끝났으면(est 0) 요청 때 기록한 예상 금액을 덮지 않는다.
+                estimate = {"est_krw": str(result.est_krw)} if result.est_krw > 0 else {}
+                self.store.order_update(order_id, state="blocked", reason="; ".join(result.reasons), **estimate)
                 await self.notifier.send(f"⛔ {label} 차단 #{order_id}\n" + "\n".join(result.reasons))
                 return {"state": "blocked", "reasons": result.reasons}
             client_order_id = f"tt-{order_id}-{uuid.uuid4().hex[:8]}"

@@ -110,3 +110,25 @@ async def test_daily_total_per_market_day(fake_toss, store, orders):
     assert us.ok is False and any("일일 총액" in r for r in us.reasons)
     kr = await orders.check(_buy())  # 국장은 새 날이고 미장 지출과 따로 센다
     assert not any("일일 총액" in r for r in kr.reasons)
+
+
+async def test_us_day_changes_at_premarket(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 미장 하루는 뉴욕 04:00(겨울 한국 18:00)에 바뀐다. 주간거래(한국 10:00~18:00) 도중에는 바뀌지 않는다."""
+    from datetime import datetime, timedelta, timezone
+    kst = timezone(timedelta(hours=9))
+    set_limits(store, daily_total_krw=100_000)
+    fake_toss.set("GET /api/v1/exchange-rate", {"result": {"baseCurrency": "USD", "quoteCurrency": "KRW", "rate": "1300"}})
+    fake_toss.set("GET /api/v1/stocks", {"result": [stock_info("MSFT")]})
+
+    def check_at(placed_at, checked_at):
+        store.db.execute("DELETE FROM orders")
+        order_id = store.order_add("chat", "MSFT", "BUY", {}, "52000", "submitted")
+        store.db.execute("UPDATE orders SET created_at=? WHERE id=?", (placed_at.timestamp(), order_id))
+        orders.now.t = checked_at.timestamp()
+        return orders.check(_buy("MSFT", qty="1", price="40"))
+
+    day = lambda h, m=0: datetime(2026, 12, 15, h, m, tzinfo=kst)
+    same_day_market = await check_at(day(13), day(15))  # 주간거래 중 (뉴욕 자정을 넘음)
+    assert any("일일 총액" in r for r in same_day_market.reasons)
+    next_day = await check_at(day(17, 30), day(18, 10))  # 주간거래 끝 → 프리마켓
+    assert not any("일일 총액" in r for r in next_day.reasons)
