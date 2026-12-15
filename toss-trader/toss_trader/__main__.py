@@ -5,9 +5,7 @@ import sys
 import uvicorn
 
 from .app import build_app
-from .config import load, missing
-
-PORT = 8765
+from .config import PORT, load, missing
 
 
 def main() -> None:

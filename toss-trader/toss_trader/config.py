@@ -3,6 +3,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+PORT = 8765
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -14,6 +16,7 @@ class Settings:
     telegram_chat_id: int = 0
     mcp_static_token: str = ""
     mcp_login_password: str = ""
+    agent_mcp_token: str = ""
     public_host: str = ""
     db_path: str = "data/toss.db"
     poll_seconds: int = 30
@@ -38,6 +41,7 @@ def load(dotenv: Path = Path(".env")) -> Settings:
         telegram_chat_id=int(get("TELEGRAM_CHAT_ID", "0") or 0),
         mcp_static_token=get("MCP_STATIC_TOKEN", ""),
         mcp_login_password=get("MCP_LOGIN_PASSWORD", ""),
+        agent_mcp_token=get("AGENT_MCP_TOKEN", ""),
         public_host=get("PUBLIC_HOST", ""),
         db_path=get("DB_PATH", Settings.db_path),
         poll_seconds=int(get("POLL_SECONDS", "30")),

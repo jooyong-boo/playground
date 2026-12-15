@@ -132,7 +132,9 @@ Reply = tuple[str, list[list[tuple[str, str]]]]
 
 
 MENU_COMMANDS = ("/menu", "/start")
-MENU_PREFIXES = ("m:", "lim:", "roff:")
+MENU_PREFIXES = ("m:", "lim:", "roff:", "ca:", "cr:")
+TOGGLES = {"m:ai": ("ai_enabled", "🧠 AI 매매", "AI 매매를 켰습니다. 한도 안에서 확인 없이 주문합니다.", "AI 매매를 껐습니다."),
+           "m:day": ("day_mode", "⚡ 단타 모드", "단타 모드를 켰습니다(5분마다 판단).", "단타 모드를 껐습니다(스윙 주기로 돌아감).")}
 INPUT_TTL_SECONDS = 300
 
 
@@ -149,7 +151,8 @@ class Menu:
     def command(self, text: str, chat_id: int) -> Reply | None:
         if chat_id != self.allowed_chat_id or text.strip().split("@", 1)[0] not in MENU_COMMANDS:
             return None
-        return "무엇을 할까요?", [[("💰 한도", "m:limits"), ("🤖 규칙", "m:rules"), ("▶️ 감시 재개", "m:resume")]]
+        toggles = [(f"{label}: {'켜짐' if self.store.flag(key) else '꺼짐'}", data) for data, (key, label, _, _) in TOGGLES.items()]
+        return "무엇을 할까요?", [[("💰 한도", "m:limits"), ("🤖 규칙", "m:rules"), ("▶️ 감시 재개", "m:resume")], toggles]
 
     def press(self, data: str, chat_id: int) -> Reply | None:
         from .orders import LIMIT_LABELS, LIMIT_NAMES
@@ -167,6 +170,17 @@ class Menu:
         if data == "m:resume":
             self.client.unblock()
             return "감시·주문을 다시 시작합니다. 다시 막히면 IP 등록을 확인해 주세요.", []
+        if data in TOGGLES:
+            key, _, on_text, off_text = TOGGLES[data]
+            turn_on = not self.store.flag(key)
+            self.store.setting_set(key, "1" if turn_on else "0")
+            return (on_text if turn_on else off_text), []
+        if kind in ("ca", "cr") and arg.isdigit():
+            if not self.store.candidate_decide(int(arg), kind == "ca", self.now()):
+                return "이미 처리된 후보입니다.", []
+            symbol = self.store.candidate_get(int(arg))["symbol"]
+            return (f"{symbol} 을(를) AI 매수 대상으로 승인했습니다." if kind == "ca"
+                    else f"{symbol} 후보를 거절했습니다(30일 동안 다시 올리지 않음)."), []
         if data == "lim:cancel":
             self._waiting = None
             return "입력을 취소했습니다.", []

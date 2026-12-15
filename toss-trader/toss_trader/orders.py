@@ -13,7 +13,7 @@ import uuid
 import httpx
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
-from typing import Literal
+from typing import Callable, Literal
 
 from .analysis import is_kr, trading_day, usd_krw
 from .toss import IpBlocked, TossError, UnknownOrderOutcome
@@ -42,8 +42,9 @@ class OrderIntent:
     quantity: Decimal | None = None
     price: Decimal | None = None
     amount_usd: Decimal | None = None
-    source: Literal["chat", "rule"] = "chat"
+    source: Literal["chat", "rule", "ai"] = "chat"
     rule_id: int | None = None
+    reason: str = ""
 
     def to_json(self) -> dict:
         return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in asdict(self).items()}
@@ -162,13 +163,9 @@ class OrderService:
         if est > lim["per_order_krw"]:
             reasons.append(f"1회 주문 상한 초과: 예상 {est:,.0f}원 > {lim['per_order_krw']:,.0f}원")
 
-        # 국장·미장은 하루를 따로 센다(trading_day). 이틀 전부터 읽어 같은 시장·같은 하루만 남긴다.
-        now = self.now()
-        day, kr = trading_day(intent.symbol, now), is_kr(intent.symbol)
-        today = [o for o in self.store.orders_since(now - 2 * 86400, COUNTED_STATES)
-                 if o["id"] != exclude_order_id and (o["state"] != "submitting" or o["client_order_id"])
-                 and is_kr(o["symbol"]) == kr and trading_day(o["symbol"], o["created_at"]) == day]
-        spent = sum((Decimal(o["est_krw"] or 0) for o in today if o["side"] == "BUY"), Decimal(0))
+        kr = is_kr(intent.symbol)
+        today = self.today_orders(intent.symbol, exclude_order_id)
+        spent = self.spent_today(intent.symbol, exclude_order_id)
         if spent + est > lim["daily_total_krw"]:
             reasons.append(f"일일 총액 상한 초과: 오늘 {spent:,.0f}원 + 이번 {est:,.0f}원 > {lim['daily_total_krw']:,.0f}원")
         buys = sum(1 for o in today if o["side"] == "BUY" and o["symbol"] == intent.symbol)
@@ -196,6 +193,17 @@ class OrderService:
 
         warnings = self._tag_warnings(intent.symbol, values, est, lim["per_tag_weight_pct"])
         return LimitCheck(not reasons, reasons, warnings, est)
+
+    def today_orders(self, symbol: str, exclude_order_id: int | None = None) -> list[dict]:
+        """symbol 과 같은 시장·같은 하루(trading_day)에 한도로 세는 주문. 이틀 전부터 읽어 거른다."""
+        now = self.now()
+        day, kr = trading_day(symbol, now), is_kr(symbol)
+        return [o for o in self.store.orders_since(now - 2 * 86400, COUNTED_STATES)
+                if o["id"] != exclude_order_id and (o["state"] != "submitting" or o["client_order_id"])
+                and is_kr(o["symbol"]) == kr and trading_day(o["symbol"], o["created_at"]) == day]
+
+    def spent_today(self, symbol: str, exclude_order_id: int | None = None) -> Decimal:
+        return sum((Decimal(o["est_krw"] or 0) for o in self.today_orders(symbol, exclude_order_id) if o["side"] == "BUY"), Decimal(0))
 
     def _tag_warnings(self, symbol: str, values: dict[str, Decimal], est: Decimal, limit_pct: Decimal) -> list[str]:
         tags = self.store.tags_all()
@@ -255,8 +263,17 @@ class OrderService:
         order_id = self.store.order_add(intent.source, intent.symbol, intent.side, intent.to_json(), "0", "submitting")
         return await self.execute(intent, order_id)
 
-    async def execute(self, intent: OrderIntent, order_id: int) -> dict:
-        label = "🤖 자동 주문" if intent.source == "rule" else "주문"
+    async def submit_agent(self, intent: OrderIntent, guard: Callable[[], str | None]) -> dict:
+        """AI 결정 주문: 확인 없이 실행. guard 는 주문 잠금 안에서 POST 직전에 다시 부른다(AI 꺼짐·IP 차단)."""
+        errors = validate(intent)
+        if errors:
+            self.store.order_add(intent.source, intent.symbol, intent.side, intent.to_json(), "0", "blocked", "; ".join(errors))
+            return {"state": "blocked", "reasons": errors}
+        order_id = self.store.order_add(intent.source, intent.symbol, intent.side, intent.to_json(), "0", "submitting")
+        return await self.execute(intent, order_id, guard)
+
+    async def execute(self, intent: OrderIntent, order_id: int, guard: Callable[[], str | None] | None = None) -> dict:
+        label = {"rule": "🤖 자동 주문", "ai": "🧠 AI 주문"}.get(intent.source, "주문")
         async with self._lock:
             try:
                 result = await self.check(intent, exclude_order_id=order_id)
@@ -264,6 +281,8 @@ class OrderService:
                 result = LimitCheck(False, [f"한도 검사 중 토스 오류: {exc.code}"])
             except httpx.HTTPError as exc:
                 result = LimitCheck(False, [f"한도 검사 중 통신 오류: {type(exc).__name__}"])
+            if result.ok and guard is not None and (stop := guard()):
+                result = LimitCheck(False, [stop], est_krw=result.est_krw)
             if not result.ok:
                 # 검사가 금액 계산 전에 끝났으면(est 0) 요청 때 기록한 예상 금액을 덮지 않는다.
                 estimate = {"est_krw": str(result.est_krw)} if result.est_krw > 0 else {}
@@ -272,7 +291,7 @@ class OrderService:
                 return {"state": "blocked", "reasons": result.reasons}
             client_order_id = f"tt-{order_id}-{uuid.uuid4().hex[:8]}"
             self.store.order_update(order_id, client_order_id=client_order_id, est_krw=str(result.est_krw))
-            summary = describe(intent, result.est_krw)
+            summary = describe(intent, result.est_krw) + (f"\n이유: {intent.reason}" if intent.reason else "")
             try:
                 placed = await self.client.post_order(order_body(intent, client_order_id))
             except UnknownOrderOutcome:

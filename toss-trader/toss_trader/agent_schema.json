@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decisions", "candidates", "summary"],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["symbol", "side", "quantity", "price", "reason"],
+        "properties": {
+          "symbol": {"type": "string"},
+          "side": {"type": "string", "enum": ["BUY", "SELL"]},
+          "quantity": {"type": "string", "description": "정수 주"},
+          "price": {"type": "string", "description": "지정가(국내 원, 미국 달러)"},
+          "reason": {"type": "string"}
+        }
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["symbol", "reason"],
+        "properties": {"symbol": {"type": "string"}, "reason": {"type": "string"}}
+      }
+    },
+    "summary": {"type": "string"}
+  }
+}

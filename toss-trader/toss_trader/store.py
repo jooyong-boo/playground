@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import time
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,19 @@ CREATE TABLE IF NOT EXISTS orders (
                                          'blocked', 'rejected', 'cancelled', 'expired')),
     reason TEXT, toss_order_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_positions (
+    symbol TEXT PRIMARY KEY, quantity TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS candidates (
+    id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, reason TEXT,
+    status TEXT NOT NULL CHECK (status IN ('candidate', 'approved', 'rejected')), created_at REAL, decided_at REAL
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+    market TEXT, slot TEXT, started_at REAL, PRIMARY KEY (market, slot)
+);
 CREATE TABLE IF NOT EXISTS oauth (
     kind TEXT, key TEXT, value_json TEXT NOT NULL, expires_at REAL, PRIMARY KEY (kind, key)
 );
@@ -45,6 +59,17 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """1단계 DB 에 2단계 열을 더한다. 기존·대화로 넣은 관심종목은 매수 범위(approved)다."""
+        for table, column in (("watchlist", "status TEXT NOT NULL DEFAULT 'approved'"),
+                              ("orders", "credited_qty TEXT NOT NULL DEFAULT '0'"), ("orders", "broker_state TEXT")):
+            try:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):
+                    raise
 
     def _rows(self, sql: str, args: tuple = ()) -> list[dict]:
         return [dict(r) for r in self.db.execute(sql, args).fetchall()]
@@ -164,6 +189,93 @@ class Store:
     def orders_since(self, since: float, states: tuple[str, ...]) -> list[dict]:
         marks = ", ".join("?" for _ in states)
         return self._rows(f"SELECT * FROM orders WHERE created_at>=? AND state IN ({marks})", (since, *states))
+
+    # AI 에이전트: 설정·AI 몫 장부·후보·라운드 기록
+    def setting_get(self, key: str) -> str | None:
+        row = self._one("SELECT value FROM settings WHERE key=?", (key,))
+        return row["value"] if row else None
+
+    def setting_set(self, key: str, value: str) -> None:
+        self.db.execute("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    def flag(self, key: str) -> bool:
+        return self.setting_get(key) == "1"
+
+    def ai_qty(self, symbol: str) -> Decimal:
+        row = self._one("SELECT quantity FROM ai_positions WHERE symbol=?", (symbol,))
+        return Decimal(row["quantity"]) if row else Decimal(0)
+
+    def ai_positions(self) -> dict[str, Decimal]:
+        return {r["symbol"]: Decimal(r["quantity"]) for r in self._rows("SELECT * FROM ai_positions") if Decimal(r["quantity"])}
+
+    def _ai_set(self, symbol: str, quantity: Decimal) -> None:
+        self.db.execute("INSERT INTO ai_positions(symbol, quantity) VALUES (?, ?) ON CONFLICT(symbol) DO UPDATE SET quantity=excluded.quantity",
+                        (symbol, format(max(quantity, Decimal(0)), "f")))
+
+    def ai_add(self, symbol: str, delta: Decimal) -> None:
+        self._ai_set(symbol, self.ai_qty(symbol) + delta)
+
+    def ai_clamp(self, held: dict[str, Decimal], symbols: set[str]) -> None:
+        """AI 몫을 실제 보유 이하로 줄인다(직접 판 수량은 AI 몫에서도 빠진 것으로 본다). symbols: 이번 시장의 종목만."""
+        for symbol, quantity in self.ai_positions().items():
+            if symbol in symbols and quantity > held.get(symbol, Decimal(0)):
+                self._ai_set(symbol, held.get(symbol, Decimal(0)))
+
+    def ai_credit(self, order_id: int, filled: Decimal, broker_state: str) -> None:
+        """누적 체결 수량(filled)에서 아직 반영하지 않은 만큼만 AI 몫에 더하거나 뺀다. 한 트랜잭션이라 중간 실패 시 둘 다 그대로다."""
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self.order_get(order_id)
+            credited = Decimal(row["credited_qty"] or 0)
+            ordered = Decimal(json.loads(row["intent_json"])["quantity"])
+            if filled < credited or filled > ordered:
+                raise ValueError(f"체결 수량이 이상하다: 주문 {order_id} 누적 {filled} (반영 {credited}, 주문 {ordered})")
+            delta = filled - credited
+            if delta:
+                self.ai_add(row["symbol"], delta if row["side"] == "BUY" else -delta)
+            self.db.execute("UPDATE orders SET credited_qty=?, broker_state=?, updated_at=? WHERE id=?",
+                            (format(filled, "f"), broker_state, time.time(), order_id))
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def ai_orders(self, limit: int | None = None) -> list[dict]:
+        sql = "SELECT * FROM orders WHERE source='ai' ORDER BY id DESC" + (f" LIMIT {int(limit)}" if limit else "")
+        return self._rows(sql)
+
+    def candidate_add(self, symbol: str, reason: str, now: float) -> int:
+        """후보는 관심종목에 승인 대기로 넣는다(이미 있으면 그 상태를 건드리지 않는다)."""
+        # 메모에 AI 이유를 넣지 않는다: stock_context 로 다음 판단에 되먹여지지 않게.
+        self.db.execute("INSERT OR IGNORE INTO watchlist(symbol, created_at, status) VALUES (?, ?, 'candidate')", (symbol, now))
+        return self.db.execute("INSERT INTO candidates(symbol, reason, status, created_at) VALUES (?, ?, 'candidate', ?)",
+                               (symbol, reason, now)).lastrowid
+
+    def candidate_get(self, candidate_id: int) -> dict | None:
+        return self._one("SELECT * FROM candidates WHERE id=?", (candidate_id,))
+
+    def candidate_recent(self, symbol: str, since: float) -> bool:
+        """대기 중이거나 since 뒤에 거절한 후보가 있는지(다시 올리지 않는다)."""
+        return self._one("SELECT 1 FROM candidates WHERE symbol=? AND (status='candidate' OR (status='rejected' AND decided_at>=?))",
+                         (symbol, since)) is not None
+
+    def candidate_decide(self, candidate_id: int, approve: bool, now: float) -> bool:
+        """대기 중인 후보만 한 번 처리한다. 승인하면 매수 범위(approved), 거절하면 관심종목에서 뺀다."""
+        status = "approved" if approve else "rejected"
+        if not self.db.execute("UPDATE candidates SET status=?, decided_at=? WHERE id=? AND status='candidate'",
+                               (status, now, candidate_id)).rowcount:
+            return False
+        symbol = self.candidate_get(candidate_id)["symbol"]
+        if approve:
+            self.db.execute("UPDATE watchlist SET status='approved' WHERE symbol=?", (symbol,))
+        else:
+            self.db.execute("DELETE FROM watchlist WHERE symbol=? AND status='candidate'", (symbol,))
+        return True
+
+    def run_claim(self, market: str, slot: str, now: float) -> bool:
+        """예정 시각(slot)을 한 번만 차지한다. 재시작해도 같은 slot 은 다시 돌지 않는다."""
+        return self.db.execute("INSERT OR IGNORE INTO agent_runs(market, slot, started_at) VALUES (?, ?, ?)",
+                               (market, slot, now)).rowcount > 0
 
     # OAuth
     def oauth_put(self, kind: str, key: str, value: dict, expires_at: float | None = None) -> None:

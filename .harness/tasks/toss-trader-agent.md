@@ -1,6 +1,6 @@
 # Task: toss-trader 2단계 (AI 자율 매매 에이전트)
-- 상태: 초안
-- 확정: 미확인
+- 상태: 확정
+- 확정: boo 2026-12-15
 - 관련: docs/superpowers/specs/2026-12-15-toss-trader-ai-agent-design.md, docs/superpowers/plans/2026-12-15-toss-trader-agent.md
 
 ## 완료 조건
