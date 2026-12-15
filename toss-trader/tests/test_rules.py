@@ -99,3 +99,14 @@ async def test_many_rules_respect_daily_total(fake_toss, client, store, notifier
     body = json.loads(posted[0].content)
     assert (body["orderType"], body["quantity"], body["price"]) == ("LIMIT", "8", "72000")  # 600,000 ÷ 72,000 → 8주
     assert sorted(o["state"] for o in store.orders_since(0, ("submitted", "blocked"))) == ["blocked", "blocked", "submitted"]
+
+
+async def test_rule_network_error_notifies(fake_toss, xyl_market, client, store, notifier, orders):
+    """[task:toss-trader:T-19] 발동한 규칙의 한도 검사 중 네트워크 오류가 나도 주문하지 않고 결과(차단)를 알린다."""
+    set_limits(store)
+    rule_id = _active_rule(store)
+    fake_toss.set("GET /api/v1/holdings", httpx.ReadTimeout("timeout"))
+    await Watcher(client, store, notifier, orders=orders, now=lambda: KR_OPEN).tick()
+    assert fake_toss.calls_to(POST_ORDERS) == []
+    assert store.rule_get(rule_id)["state"] == "fired"
+    assert "차단" in notifier.texts[-1]

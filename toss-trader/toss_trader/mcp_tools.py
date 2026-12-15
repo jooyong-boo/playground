@@ -5,6 +5,7 @@
 """
 import functools
 import logging
+import re
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
@@ -22,6 +23,16 @@ INSTRUCTIONS = (
     "주문은 request_order 로 요청만 할 수 있고, 사용자가 텔레그램에서 [확인]을 눌러야 나간다. "
     "한도는 바꿀 수 없다(텔레그램에서만 사용자가 바꾼다)."
 )
+
+
+PATH_ID = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _bad_path_id(value: str) -> dict | None:
+    """URL 경로에 들어갈 값(종목·주문 ID) 형식 검사. '../' 같은 경로 조작을 막는다."""
+    if PATH_ID.fullmatch(value) and ".." not in value:
+        return None
+    return {"error": "invalid-id", "message": f"형식이 맞지 않는다: {value}"}
 
 
 def _safe(fn):
@@ -76,6 +87,8 @@ def _register_order_tools(server: MCPServer, client, store, orders) -> None:
     @tool(description="토스 미체결 주문 취소. toss_order_id 는 orders_list 의 orderId.")
     @_safe
     async def cancel_order(toss_order_id: str) -> dict:
+        if bad := _bad_path_id(toss_order_id):
+            return bad
         return {"data": await client.post(f"/api/v1/orders/{toss_order_id}/cancel", {})}
 
     @tool(description=(
@@ -252,11 +265,15 @@ def _register_read_tools(server: MCPServer, client, store) -> None:
     @tool(description="투자자별(개인·외국인·기관) 매매 동향. 국내 종목.")
     @_safe
     async def investor_trading(symbol: str, count: int = 20) -> dict:
+        if bad := _bad_path_id(symbol):
+            return bad
         return {"data": await client.get(f"/api/v1/stocks/{symbol}/investor-trading", {"count": count})}
 
     @tool(description="공매도 동향. 국내 종목.")
     @_safe
     async def short_selling(symbol: str, count: int = 20) -> dict:
+        if bad := _bad_path_id(symbol):
+            return bad
         return {"data": await client.get(f"/api/v1/stocks/{symbol}/short-selling", {"count": count})}
 
     @tool(description="USD/KRW 환율.")
@@ -286,6 +303,8 @@ def _register_read_tools(server: MCPServer, client, store) -> None:
     @tool(description="한 종목 판단 재료 묶음: 내 평단·손익·매매 이력·일봉 120개·수급·공매도·관심종목 메모.")
     @_safe
     async def stock_context(symbol: str) -> dict:
+        if bad := _bad_path_id(symbol):
+            return bad
         return {"data": await analysis.build_stock_context(client, store, symbol)}
 
     @tool(description="추가 자금 배분 재료: 현재 비중·태그 비중·매수가능금액·관심종목 목표가. 배분 판단은 네가 한다.")

@@ -2,6 +2,8 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+
+import httpx
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from .analysis import is_kr, usd_krw
@@ -47,17 +49,22 @@ class Watcher:
         self.orders = orders
         self.poll_seconds = poll_seconds
         self.now = now
+        self._block_notified = False
 
     @property
     def paused(self) -> bool:
         return self.client.blocked
 
     async def tick(self) -> None:
-        if self.paused:
-            return
-        try:
-            await self._tick()
-        except IpBlocked:
+        # 차단은 MCP 도구·주문 경로에서 먼저 일어날 수도 있다. 누가 먼저 받았든 여기서 한 번 알린다.
+        if not self.paused:
+            self._block_notified = False
+            try:
+                await self._tick()
+            except IpBlocked:
+                pass
+        if self.paused and not self._block_notified:
+            self._block_notified = True
             await self._notify_blocked()
 
     async def _notify_blocked(self) -> None:
@@ -122,6 +129,8 @@ class Watcher:
                 raise
             except TossError as exc:
                 await self.notifier.send(f"⛔ 자동 주문 실패(규칙 #{rule['id']}): {exc.code} {exc.message}")
+            except httpx.HTTPError as exc:
+                await self.notifier.send(f"⛔ 자동 주문 실패(규칙 #{rule['id']}): 통신 오류 {type(exc).__name__}")
 
     async def _rule_intent(self, rule: dict, price: Decimal) -> OrderIntent | None:
         """국내는 현재가 지정가, 미국은 시장가. 금액 규칙은 현재가로 주 수를 내림 계산한다.

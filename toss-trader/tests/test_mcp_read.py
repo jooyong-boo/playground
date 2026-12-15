@@ -71,3 +71,10 @@ async def test_toss_error_returned_not_raised(fake_toss, client, store):
     fake_toss.set("GET /api/v1/prices", httpx.Response(400, json={"error": {"code": "unsupported-symbol", "message": "모르는 종목"}}))
     payload = await call_tool(build_server(client, store), "quote", {"symbols": ["ZZZZ"]})
     assert payload["error"] == "unsupported-symbol"
+
+
+async def test_path_ids_validated(fake_toss, client, store):
+    """경로에 들어가는 종목 코드에 '../' 같은 값이 오면 토스를 부르지 않고 거절한다."""
+    payload = await call_tool(build_server(client, store), "short_selling", {"symbol": "../orders?x"})
+    assert payload["error"] == "invalid-id"
+    assert not [c for c in fake_toss.calls if "short-selling" in c.url.path or c.url.path.endswith("/orders")]

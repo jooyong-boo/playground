@@ -147,11 +147,17 @@ class TossClient:
         return self._unwrap(await self._send("POST", path, account, json=body))
 
     async def post_order(self, body: dict) -> dict:
+        """재시도 없음. 접수됐는지 모르는 경우(끊김·타임아웃·5xx·깨진 응답)는 UnknownOrderOutcome."""
         try:
             resp = await self._send("POST", "/api/v1/orders", True, json=body)
-        except (httpx.TimeoutException, httpx.NetworkError) as exc:
-            raise UnknownOrderOutcome(str(exc)) from exc
-        return self._unwrap(resp)
+        except httpx.TransportError as exc:
+            raise UnknownOrderOutcome(type(exc).__name__) from exc
+        if resp.status_code >= 500:
+            raise UnknownOrderOutcome(f"http-{resp.status_code}")
+        try:
+            return self._unwrap(resp)
+        except ValueError as exc:
+            raise UnknownOrderOutcome("응답 본문을 읽지 못함") from exc
 
     async def public_ip(self) -> str:
         async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS) as http:

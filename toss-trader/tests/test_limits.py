@@ -79,3 +79,12 @@ async def test_leverage_blocked(fake_toss, store, orders):
 
     fake_toss.set("GET /api/v1/stocks", {"result": [stock_info("SOXS", leverage="1")]})
     assert (await orders.check(_buy("SOXS", qty="1", price=None, order_type="MARKET"))).ok is True
+
+
+async def test_holding_cap_counts_open_orders(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 종목 보유 상한은 오늘 이 서버가 낸 같은 종목 매수(미체결 포함)까지 더해 검사한다."""
+    set_limits(store, per_symbol_holding_krw=7_300_000)  # 보유 7,200,000 원
+    store.order_add("chat", "005930", "BUY", {}, "72000", "submitted")
+    result = await orders.check(_buy(qty="1", price="72000"))  # 7,200,000 + 72,000 + 72,000 > 7,300,000
+    assert result.ok is False
+    assert any("보유 상한" in r for r in result.reasons)

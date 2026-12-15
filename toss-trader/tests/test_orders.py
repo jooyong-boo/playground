@@ -156,3 +156,33 @@ async def test_setlimit_command(fake_toss, client, store):
     assert "모르는" in await handle_command("/setlimit nope 1", 777, store, client, 777)
     assert "양수" in await handle_command("/setlimit per_order_krw -5", 777, store, client, 777)
     assert store.limits()["per_order_krw"] == "500000"
+
+
+async def test_disconnect_and_5xx_are_unknown_and_counted(fake_toss, store, notifier, orders):
+    """[task:toss-trader:T-15] 응답 없이 끊기거나 5xx 면 '확인 필요'로 남기고, 그 주문도 일일 총액에 센다."""
+    set_limits(store, daily_total_krw=100_000)
+    fake_toss.set(POST_ORDERS, httpx.RemoteProtocolError("Server disconnected without sending a response"))
+    first = (await orders.request(_buy()))["order_id"]
+    assert await orders.confirm(first, 777) == "unknown"
+    assert "확인 필요" in notifier.texts[-1]
+
+    fake_toss.overrides.pop(POST_ORDERS)
+    second = (await orders.request(_buy()))
+    assert second["state"] == "blocked"  # 72,000 + 72,000 > 100,000
+    assert len(fake_toss.calls_to(POST_ORDERS)) == 1
+
+    set_limits(store)
+    fake_toss.set(POST_ORDERS, httpx.Response(500, json={"error": {"code": "internal-error", "message": "일시적 오류"}}))
+    third = (await orders.request(_buy()))["order_id"]
+    assert await orders.confirm(third, 777) == "unknown"
+    assert store.order_get(third)["state"] == "unknown"
+
+
+async def test_check_network_error_blocks_and_notifies(fake_toss, store, notifier, orders):
+    """[task:toss-trader:T-15] [확인] 뒤 한도 재검사 중 네트워크 오류가 나면 주문하지 않고 차단을 알린다."""
+    set_limits(store)
+    order_id = (await orders.request(_buy()))["order_id"]
+    fake_toss.set("GET /api/v1/holdings", httpx.ReadTimeout("timeout"))
+    assert await orders.confirm(order_id, 777) == "blocked"
+    assert fake_toss.calls_to(POST_ORDERS) == []
+    assert "차단" in notifier.texts[-1]

@@ -9,6 +9,8 @@ import json
 import logging
 import time
 import uuid
+
+import httpx
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -30,7 +32,8 @@ LIMIT_LABELS = {
 }
 CONFIRM_TTL_SECONDS = 600
 MARKET_PRICE_BUFFER = Decimal("1.02")
-COUNTED_STATES = ("submitted", "unknown")
+# 한도 합계에 세는 주문: 접수됐거나 접수됐을 수 있는 것. submitting 은 실제로 보낸 행(client_order_id 있음)만 센다.
+COUNTED_STATES = ("submitting", "submitted", "unknown")
 
 
 @dataclass(frozen=True)
@@ -155,7 +158,8 @@ class OrderService:
         if est > lim["per_order_krw"]:
             reasons.append(f"1회 주문 상한 초과: 예상 {est:,.0f}원 > {lim['per_order_krw']:,.0f}원")
 
-        today = [o for o in self.store.orders_since(self._day_start(), COUNTED_STATES) if o["id"] != exclude_order_id]
+        today = [o for o in self.store.orders_since(self._day_start(), COUNTED_STATES)
+                 if o["id"] != exclude_order_id and (o["state"] != "submitting" or o["client_order_id"])]
         spent = sum((Decimal(o["est_krw"] or 0) for o in today if o["side"] == "BUY"), Decimal(0))
         if spent + est > lim["daily_total_krw"]:
             reasons.append(f"일일 총액 상한 초과: 오늘 {spent:,.0f}원 + 이번 {est:,.0f}원 > {lim['daily_total_krw']:,.0f}원")
@@ -166,7 +170,9 @@ class OrderService:
         holdings = await self.client.get("/api/v1/holdings", account=True)
         values = {i["symbol"]: Decimal(i["marketValue"]["amount"]) * (fx if i.get("currency") == "USD" else 1)
                   for i in holdings.get("items") or []}
-        held = values.get(intent.symbol, Decimal(0))
+        # 오늘 낸 같은 종목 매수(미체결일 수 있음)도 더한다. 이미 체결된 것은 보유에도 잡혀 이중으로 세지만 보수적인 쪽이다.
+        pending = sum((Decimal(o["est_krw"] or 0) for o in today if o["side"] == "BUY" and o["symbol"] == intent.symbol), Decimal(0))
+        held = values.get(intent.symbol, Decimal(0)) + pending
         if held + est > lim["per_symbol_holding_krw"]:
             reasons.append(f"종목 보유 상한 초과: 보유 {held:,.0f}원 + 이번 {est:,.0f}원 > {lim['per_symbol_holding_krw']:,.0f}원")
 
@@ -238,6 +244,8 @@ class OrderService:
                 result = await self.check(intent, exclude_order_id=order_id)
             except TossError as exc:
                 result = LimitCheck(False, [f"한도 검사 중 토스 오류: {exc.code}"])
+            except httpx.HTTPError as exc:
+                result = LimitCheck(False, [f"한도 검사 중 통신 오류: {type(exc).__name__}"])
             if not result.ok:
                 self.store.order_update(order_id, state="blocked", reason="; ".join(result.reasons))
                 await self.notifier.send(f"⛔ {label} 차단 #{order_id}\n" + "\n".join(result.reasons))

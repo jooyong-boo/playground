@@ -12,6 +12,8 @@ PORT = 8765
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # httpx 는 요청 URL 전체를 INFO 로 남긴다. 텔레그램 URL 에는 봇 토큰이 들어 있다.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = load()
     if lacking := missing(settings):
         sys.exit(f".env 에 필요한 값이 없습니다: {', '.join(lacking)}")

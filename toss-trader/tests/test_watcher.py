@@ -92,3 +92,14 @@ async def test_ip_blocked_pauses_and_notifies(fake_toss, client, store, notifier
         await client.post_order({"symbol": "XYL", "side": "BUY", "orderType": "MARKET", "quantity": "1"})
     assert len(_toss_calls(fake_toss)) == before
     assert len(notifier.sent) == 1  # 같은 차단은 한 번만 알린다
+
+
+async def test_block_found_elsewhere_still_notified(fake_toss, client, store, notifier):
+    """[task:toss-trader:T-03] IP 거부를 감시 루프가 아닌 곳(MCP 도구·주문)에서 먼저 받아도 감시 루프가 공인 IP 를 한 번 알린다."""
+    fake_toss.set("POST /oauth2/token", httpx.Response(403, json={"error": "access_denied", "error_description": "IP address not allowed"}))
+    with pytest.raises(IpBlocked):
+        await client.get("/api/v1/holdings", account=True)
+    watcher = Watcher(client, store, notifier, now=lambda: KR_OPEN)  # 감시 대상 없음
+    await watcher.tick()
+    await watcher.tick()
+    assert len(notifier.sent) == 1 and "203.0.113.7" in notifier.texts[0]

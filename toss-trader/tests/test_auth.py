@@ -13,7 +13,7 @@ from toss_trader.toss import TossClient
 PUBLIC_HOST = "toss-mac.tail1234.ts.net"
 STATIC = "static-token-for-claude-code"
 PASSWORD = "correct horse battery staple"
-REDIRECT = "https://client.test/callback"
+REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -99,3 +99,23 @@ def test_public_host_allowed(http):
     """[task:toss-trader:T-23] 공개 호스트 Host 헤더는 DNS rebinding 보호에 막히지 않고, 모르는 호스트는 막힌다."""
     assert _mcp(http, STATIC, host=PUBLIC_HOST).status_code == 200
     assert _mcp(http, STATIC, host="evil.example").status_code == 421
+
+
+def test_register_rejects_foreign_redirect(http):
+    """[task:toss-trader:T-22] ChatGPT·Claude·localhost 가 아닌 redirect 로는 등록할 수 없다(비밀번호를 가로채 토큰을 받는 피싱 방지)."""
+    resp = http.post("/register", json={
+        "redirect_uris": ["https://evil.example/cb"], "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code"], "response_types": ["code"],
+    })
+    assert resp.status_code == 400
+    ok = http.post("/register", json={
+        "redirect_uris": ["http://localhost:33418/callback"], "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code"], "response_types": ["code"],
+    })
+    assert ok.status_code == 201
+
+
+def test_login_page_shows_redirect_host(http):
+    """[task:toss-trader:T-22] 로그인 화면에 승인 뒤 돌아갈 곳(redirect 호스트)을 보여 준다."""
+    _, _, pending = _start_authorize(http)
+    assert "chatgpt.com" in http.get("/login", params={"pending": pending}).text

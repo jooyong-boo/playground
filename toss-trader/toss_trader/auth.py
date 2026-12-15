@@ -8,10 +8,13 @@ import html
 import secrets
 import time
 
+from urllib.parse import urlparse
+
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    RegistrationError,
     RefreshToken,
     TokenError,
     construct_redirect_uri,
@@ -25,13 +28,17 @@ REFRESH_TTL_SECONDS = 90 * 24 * 3600
 CODE_TTL_SECONDS = 300
 PENDING_TTL_SECONDS = 600
 MAX_LOGIN_FAILURES = 5
+# 동적 등록은 누구나 할 수 있다. 남의 redirect 로 비밀번호 화면을 띄워 토큰을 가로채지 못하게 돌아갈 곳을 제한한다.
+ALLOWED_REDIRECT_HOSTS = {"chatgpt.com", "claude.ai", "claude.com"}
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 LOCKOUT_SECONDS = 900
 
 LOGIN_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>toss-trader 로그인</title>
 <body style="font-family:system-ui;max-width:22rem;margin:4rem auto;padding:0 1rem">
 <h1 style="font-size:1.25rem">toss-trader 연결 승인</h1>
-<p>{client} 이(가) 내 토스증권 계좌 도구에 접근하려고 합니다.</p>{error}
+<p>승인하면 <strong style="font-size:1.2em">{host}</strong> 로 돌아가 내 토스증권 계좌 도구에 접근합니다.</p>
+<p>내가 방금 연결을 시작한 앱이 아니면 승인하지 마세요.</p>{error}
 <form method="post" action="/login">
 <input type="hidden" name="pending" value="{pending}">
 <label for="pw">비밀번호</label><br>
@@ -55,6 +62,11 @@ class SingleUserOAuthProvider:
         return OAuthClientInformationFull.model_validate(data) if data else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
+        for uri in client_info.redirect_uris or []:
+            parsed = urlparse(str(uri))
+            allowed = (parsed.scheme == "https" and parsed.hostname in ALLOWED_REDIRECT_HOSTS) or parsed.hostname in LOCAL_HOSTS
+            if not allowed:
+                raise RegistrationError("invalid_redirect_uri", f"허용하지 않는 redirect: {parsed.hostname}")
         self.store.oauth_put("client", client_info.client_id, client_info.model_dump(mode="json"))
 
     # 인가: 우리 로그인 화면으로 보낸다
@@ -71,9 +83,9 @@ class SingleUserOAuthProvider:
 
     def _page(self, pending: str, error: str = "", status: int = 200) -> HTMLResponse:
         data = self.store.oauth_get("pending", pending) or {}
-        client = html.escape(data.get("client_id", "알 수 없는 앱"))
+        host = urlparse(str((data.get("params") or {}).get("redirect_uri", ""))).hostname or "알 수 없는 곳"
         message = f'<p style="color:#b00">{html.escape(error)}</p>' if error else ""
-        return HTMLResponse(LOGIN_PAGE.format(client=client, error=message, pending=html.escape(pending)), status_code=status)
+        return HTMLResponse(LOGIN_PAGE.format(host=html.escape(host), error=message, pending=html.escape(pending)), status_code=status)
 
     async def login(self, request: Request) -> Response:
         if request.method == "GET":
