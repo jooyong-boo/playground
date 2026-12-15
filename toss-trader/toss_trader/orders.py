@@ -246,7 +246,7 @@ class OrderService:
             except httpx.HTTPError as exc:
                 result = LimitCheck(False, [f"한도 검사 중 통신 오류: {type(exc).__name__}"])
             if not result.ok:
-                self.store.order_update(order_id, state="blocked", reason="; ".join(result.reasons))
+                self.store.order_update(order_id, state="blocked", reason="; ".join(result.reasons), est_krw=str(result.est_krw))
                 await self.notifier.send(f"⛔ {label} 차단 #{order_id}\n" + "\n".join(result.reasons))
                 return {"state": "blocked", "reasons": result.reasons}
             client_order_id = f"tt-{order_id}-{uuid.uuid4().hex[:8]}"

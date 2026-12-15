@@ -1,4 +1,6 @@
 """텔레그램: 알림 송신과 사람만 누를 수 있는 확인 버튼·한도 명령."""
+import time
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -69,9 +71,20 @@ def _limits_text(store) -> str:
     return "현재 한도\n" + "\n".join(lines) + footer + "\n바꾸기: /setlimit <이름> <값>"
 
 
-def _set_limit(store, args: list[str]) -> str:
-    from decimal import Decimal, InvalidOperation
+BAD_LIMIT = "한도는 양수여야 합니다(매수 횟수는 정수)."
 
+
+def _parse_limit(name: str, raw: str) -> Decimal | None:
+    try:
+        value = Decimal(raw.strip().replace(",", ""))
+    except InvalidOperation:
+        return None
+    if not value.is_finite() or value <= 0 or (name == "per_symbol_daily_buys" and value != value.to_integral_value()):
+        return None
+    return value
+
+
+def _set_limit(store, args: list[str]) -> str:
     from .orders import LIMIT_NAMES
 
     if len(args) != 2:
@@ -79,12 +92,9 @@ def _set_limit(store, args: list[str]) -> str:
     name, raw = args
     if name not in LIMIT_NAMES:
         return f"모르는 한도 이름입니다: {name}\n가능: {', '.join(LIMIT_NAMES)}"
-    try:
-        value = Decimal(raw.replace(",", ""))
-    except InvalidOperation:
-        value = Decimal(-1)
-    if not value.is_finite() or value <= 0 or (name == "per_symbol_daily_buys" and value != value.to_integral_value()):
-        return "한도는 양수여야 합니다(매수 횟수는 정수)."
+    value = _parse_limit(name, raw)
+    if value is None:
+        return BAD_LIMIT
     store.limit_set(name, str(value))
     return f"{name} = {value} 로 바꿨습니다."
 
@@ -115,7 +125,75 @@ async def handle_command(text: str, chat_id: int, store, client, allowed_chat_id
     if command == "/ruleoff" and args and args[0].isdigit():
         changed = store.rule_set_state(int(args[0]), "off", from_states=("pending", "active"))
         return f"규칙 #{args[0]} 을(를) 껐습니다." if changed else "켜진 규칙이 아닙니다."
-    return "명령: /limits, /setlimit <이름> <값>, /rules, /ruleoff <번호>, /resume"
+    return "명령: /menu(버튼), /limits, /setlimit <이름> <값>, /rules, /ruleoff <번호>, /resume"
+
+
+Reply = tuple[str, list[list[tuple[str, str]]]]
+
+
+MENU_COMMANDS = ("/menu", "/start")
+MENU_PREFIXES = ("m:", "lim:", "roff:")
+INPUT_TTL_SECONDS = 300
+
+
+class Menu:
+    """버튼 메뉴. 명령어 대신 누르고 숫자만 보낸다. 허용 chat 하나만 쓰므로 입력 대기는 하나만 둔다."""
+
+    def __init__(self, store, client, allowed_chat_id: int, now=time.time):
+        self.store = store
+        self.client = client
+        self.allowed_chat_id = allowed_chat_id
+        self.now = now
+        self._waiting: tuple[str, float] | None = None  # (한도 이름, 마감 시각)
+
+    def command(self, text: str, chat_id: int) -> Reply | None:
+        if chat_id != self.allowed_chat_id or text.strip().split("@", 1)[0] not in MENU_COMMANDS:
+            return None
+        return "무엇을 할까요?", [[("💰 한도", "m:limits"), ("🤖 규칙", "m:rules"), ("▶️ 감시 재개", "m:resume")]]
+
+    def press(self, data: str, chat_id: int) -> Reply | None:
+        from .orders import LIMIT_LABELS, LIMIT_NAMES
+
+        if chat_id != self.allowed_chat_id:
+            return None
+        kind, _, arg = data.partition(":")
+        if data == "m:limits":
+            limits = self.store.limits()
+            rows = [[(f"{LIMIT_LABELS[n]}: {format(Decimal(limits[n]), ',') if n in limits else '미설정'}", f"lim:{n}")] for n in LIMIT_NAMES]
+            return "바꿀 한도를 고르세요.", rows
+        if data == "m:rules":
+            rules = [r for r in self.store.rule_list() if r["state"] in ("pending", "active")]
+            return _rules_text(self.store), [[(f"🛑 #{r['id']} 끄기", f"roff:{r['id']}")] for r in rules]
+        if data == "m:resume":
+            self.client.unblock()
+            return "감시·주문을 다시 시작합니다. 다시 막히면 IP 등록을 확인해 주세요.", []
+        if data == "lim:cancel":
+            self._waiting = None
+            return "입력을 취소했습니다.", []
+        if kind == "lim" and arg in LIMIT_NAMES:
+            self._waiting = (arg, self.now() + INPUT_TTL_SECONDS)
+            return f"{LIMIT_LABELS[arg]} 새 값을 숫자로 보내 주세요(5분 안에).", [[("취소", "lim:cancel")]]
+        if kind == "roff" and arg.isdigit():
+            changed = self.store.rule_set_state(int(arg), "off", from_states=("pending", "active"))
+            return (f"규칙 #{arg} 을(를) 껐습니다." if changed else "켜진 규칙이 아닙니다."), []
+        return None
+
+    def text(self, text: str, chat_id: int) -> Reply | None:
+        """한도 입력 대기 중에 온 숫자. 대기가 없거나 끝났으면 무시한다."""
+        from .orders import LIMIT_LABELS
+
+        if chat_id != self.allowed_chat_id or self._waiting is None:
+            return None
+        name, deadline = self._waiting
+        if self.now() > deadline:
+            self._waiting = None
+            return None
+        value = _parse_limit(name, text)
+        if value is None:
+            return BAD_LIMIT + " 다시 보내 주세요.", [[("취소", "lim:cancel")]]
+        self.store.limit_set(name, str(value))
+        self._waiting = None
+        return f"{LIMIT_LABELS[name]} = {format(value, ',')} 로 바꿨습니다.", []
 
 
 def register_handlers(app, orders, store, client, allowed_chat_id: int) -> None:
@@ -123,18 +201,38 @@ def register_handlers(app, orders, store, client, allowed_chat_id: int) -> None:
     from telegram import Update
     from telegram.ext import CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
+    menu = Menu(store, client, allowed_chat_id)
+
+    async def send(message, reply: Reply | None) -> None:
+        if reply:
+            text, rows = reply
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton(l, callback_data=d) for l, d in row] for row in rows]) if rows else None
+            await message.reply_text(text, reply_markup=markup)
+
     async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         query = update.callback_query
-        reply = await handle_callback(query.data or "", query.message.chat_id, orders, store)
+        data = query.data or ""
         await query.answer()
+        if data.startswith(MENU_PREFIXES):
+            await send(query.message, menu.press(data, query.message.chat_id))
+            return
+        reply = await handle_callback(data, query.message.chat_id, orders, store)
         if reply:
             await query.edit_message_reply_markup(reply_markup=None)
             await query.message.reply_text(reply)
 
     async def on_command(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        reply = await handle_command(update.message.text or "", update.effective_chat.id, store, client, allowed_chat_id)
+        text, chat_id = update.message.text or "", update.effective_chat.id
+        if reply := menu.command(text, chat_id):
+            await send(update.message, reply)
+            return
+        reply = await handle_command(text, chat_id, store, client, allowed_chat_id)
         if reply:
             await update.message.reply_text(reply)
 
+    async def on_text(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        await send(update.message, menu.text(update.message.text or "", update.effective_chat.id))
+
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.COMMAND & filters.Chat(allowed_chat_id), on_command))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.Chat(allowed_chat_id), on_text))

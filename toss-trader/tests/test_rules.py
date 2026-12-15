@@ -110,3 +110,12 @@ async def test_rule_network_error_notifies(fake_toss, xyl_market, client, store,
     assert fake_toss.calls_to(POST_ORDERS) == []
     assert store.rule_get(rule_id)["state"] == "fired"
     assert "차단" in notifier.texts[-1]
+
+
+async def test_blocked_rule_order_keeps_estimate(fake_toss, xyl_market, client, store, notifier, orders):
+    """[task:toss-trader:T-30] 한도에 막힌 규칙 주문도 예상 금액(원)이 주문 기록에 남는다."""
+    set_limits(store, per_order_krw=1000)
+    _active_rule(store)
+    await Watcher(client, store, notifier, orders=orders, now=lambda: KR_OPEN).tick()
+    blocked = store.orders_since(0, ("blocked",))
+    assert len(blocked) == 1 and float(blocked[0]["est_krw"]) > 1000

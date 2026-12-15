@@ -4,7 +4,7 @@
 
 - 주문은 대화에서 **요청만** 한다. 텔레그램 [확인]을 눌러야 나간다.
 - 가격 규칙 자동 주문은 등록 때 텔레그램 [활성화]를 한 번 누르면, 조건이 맞을 때 확인 없이 한도 안에서 주문한다.
-- 한도는 텔레그램 `/setlimit` 으로만 바꾼다. 한도가 하나라도 비어 있으면 모든 주문이 막힌다.
+- 한도는 텔레그램(`/menu` 버튼 또는 `/setlimit`)에서만 바꾼다. 한도가 하나라도 비어 있으면 모든 주문이 막힌다.
 - 설계: `../docs/superpowers/specs/2026-12-15-toss-trader-design.md`
 
 ## 집 맥(상시 실행)에 설치
@@ -23,7 +23,7 @@
    launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.boo.toss-trader.plist
    tail -f data/toss-trader.log
    ```
-7. 텔레그램에서 한도 정하기: `/limits` 로 보고 `/setlimit per_order_krw 500000` 처럼 다섯 개 모두 설정
+7. 텔레그램에서 한도 정하기: `/menu` → [💰 한도] → 한도를 눌러 숫자만 보내기. 다섯 개 모두 설정
 
 ## 대화 앱 연결
 
@@ -37,6 +37,7 @@
 
 | 명령 | 하는 일 |
 |---|---|
+| `/menu` (`/start`) | 버튼 메뉴: 한도 보기·바꾸기, 규칙 보기·끄기, 감시 재개 |
 | `/limits` | 한도 보기 |
 | `/setlimit <이름> <값>` | 한도 바꾸기 (`per_order_krw`, `daily_total_krw`, `per_symbol_holding_krw`, `per_symbol_daily_buys`, `per_tag_weight_pct`) |
 | `/rules`, `/ruleoff <번호>` | 자동 주문 규칙 보기·끄기 |
