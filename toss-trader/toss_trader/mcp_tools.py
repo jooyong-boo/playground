@@ -11,6 +11,7 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 
 from . import analysis
+from .orders import LIMIT_LABELS, LIMIT_NAMES, OrderIntent
 from .toss import TokenIssueForbidden, TossError
 
 log = logging.getLogger(__name__)
@@ -42,7 +43,46 @@ def build_server(client, store, orders=None, notifier=None) -> MCPServer:
     server = MCPServer("toss-trader", instructions=INSTRUCTIONS)
     _register_read_tools(server, client, store)
     _register_watch_tools(server, store)
+    if orders is not None:
+        _register_order_tools(server, client, store, orders)
     return server
+
+
+def _decimal_or_none(value: str | None) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+def _register_order_tools(server: MCPServer, client, store, orders) -> None:
+    tool = server.tool
+
+    @tool(description=(
+        "주문 요청. 바로 주문하지 않고 사용자 텔레그램으로 [확인] 버튼을 보낸다. 사용자가 누르면 한도를 다시 검사한 뒤 주문한다. "
+        "quantity(주) 또는 amount_usd(미국 시장가 매수 금액) 중 하나. LIMIT 은 price 필수. 국내 가격은 원, 미국은 달러."))
+    @_safe
+    async def request_order(symbol: str, side: Literal["BUY", "SELL"], order_type: Literal["LIMIT", "MARKET"],
+                            quantity: str | None = None, price: str | None = None, amount_usd: str | None = None) -> dict:
+        try:
+            intent = OrderIntent(symbol=symbol, side=side, order_type=order_type, quantity=_decimal_or_none(quantity),
+                                 price=_decimal_or_none(price), amount_usd=_decimal_or_none(amount_usd))
+        except InvalidOperation:
+            return {"error": "invalid-number", "message": "quantity·price·amount_usd 는 숫자 문자열이어야 한다"}
+        return {"data": await orders.request(intent)}
+
+    @tool(description="이 서버로 요청한 주문의 상태(awaiting_confirm, submitted, blocked, unknown 등).")
+    async def order_status(order_id: int) -> dict:
+        row = store.order_get(order_id)
+        return {"data": row} if row else {"error": "not-found"}
+
+    @tool(description="토스 미체결 주문 취소. toss_order_id 는 orders_list 의 orderId.")
+    @_safe
+    async def cancel_order(toss_order_id: str) -> dict:
+        return {"data": await client.post(f"/api/v1/orders/{toss_order_id}/cancel", {})}
+
+    @tool(description="현재 주문 한도 보기. 한도는 여기서 바꿀 수 없다(사용자가 텔레그램 /setlimit 으로만).")
+    async def limits_view() -> dict:
+        limits = store.limits()
+        return {"data": {"limits": limits, "labels": LIMIT_LABELS,
+                         "missing": [n for n in LIMIT_NAMES if n not in limits]}}
 
 
 def _price_or_none(value: str | None) -> str | None:

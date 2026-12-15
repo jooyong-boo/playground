@@ -135,3 +135,31 @@ class FakeNotifier:
 @pytest.fixture
 def notifier():
     return FakeNotifier()
+
+
+GENEROUS_LIMITS = {
+    "per_order_krw": "100000000", "daily_total_krw": "100000000", "per_symbol_holding_krw": "100000000",
+    "per_symbol_daily_buys": "100", "per_tag_weight_pct": "100",
+}
+
+
+def set_limits(store, **overrides) -> None:
+    for name, value in {**GENEROUS_LIMITS, **{k: str(v) for k, v in overrides.items()}}.items():
+        store.limit_set(name, value)
+
+
+def stock_info(symbol: str, leverage=None, currency: str | None = None) -> dict:
+    cur = currency or ("KRW" if symbol[0].isdigit() else "USD")
+    return {"symbol": symbol, "name": symbol, "market": "NASDAQ", "currency": cur, "leverageFactor": leverage}
+
+
+@pytest.fixture
+def wall():
+    import time
+    return Clock(time.time())
+
+
+@pytest.fixture
+def orders(client, store, notifier, wall):
+    from toss_trader.orders import OrderService
+    return OrderService(client, store, notifier, allowed_chat_id=777, now=wall)

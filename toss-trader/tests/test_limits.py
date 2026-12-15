@@ -1,0 +1,81 @@
+from decimal import Decimal
+
+from conftest import set_limits, stock_info
+from toss_trader.orders import LIMIT_NAMES, OrderIntent
+
+
+def _buy(symbol="005930", qty="1", price="72000", order_type="LIMIT", **kw) -> OrderIntent:
+    return OrderIntent(symbol=symbol, side="BUY", order_type=order_type, quantity=Decimal(qty),
+                       price=Decimal(price) if price else None, **kw)
+
+
+async def test_empty_limit_blocks_all(fake_toss, store, orders):
+    """[task:toss-trader:T-11] 한도가 하나라도 비어 있으면 매수·매도 모두 '한도 미설정'으로 막힌다."""
+    for name in LIMIT_NAMES[:-1]:
+        store.limit_set(name, "100000000")
+    buy = await orders.check(_buy())
+    sell = await orders.check(OrderIntent(symbol="005930", side="SELL", order_type="MARKET", quantity=Decimal("1")))
+    for result in (buy, sell):
+        assert result.ok is False
+        assert "한도 미설정: per_tag_weight_pct" in result.reasons
+
+
+async def test_limits_krw_with_fx(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 달러 주문은 현재 환율로 원화 환산하고, 시장가는 현재가×1.02 로 계산한다."""
+    set_limits(store, per_order_krw=1_000_000)
+    fake_toss.set("GET /api/v1/prices", {"result": [{"symbol": "MSFT", "lastPrice": "400", "currency": "USD"}]})
+    fake_toss.set("GET /api/v1/exchange-rate", {"result": {"baseCurrency": "USD", "quoteCurrency": "KRW", "rate": "1300"}})
+    fake_toss.set("GET /api/v1/stocks", {"result": [stock_info("MSFT")]})
+    result = await orders.check(_buy("MSFT", qty="2", price=None, order_type="MARKET"))
+    assert result.est_krw == Decimal("1060800")  # 2 × 400 × 1.02 × 1300
+    assert result.ok is False
+    assert any("1회 주문" in r for r in result.reasons)
+
+
+async def test_daily_total_limit(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 오늘 이미 낸 주문 금액과 합쳐 일일 총액 상한을 넘으면 막는다."""
+    set_limits(store, daily_total_krw=1_000_000)
+    store.order_add("chat", "000660", "BUY", {}, "950000", "submitted")
+    result = await orders.check(_buy(qty="1", price="72000"))
+    assert result.ok is False
+    assert any("일일 총액" in r for r in result.reasons)
+
+
+async def test_per_symbol_holding_includes_app_buys(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 종목 보유 상한은 토스 앱에서 산 보유분(holdings)까지 합쳐 검사한다."""
+    set_limits(store, per_symbol_holding_krw=8_000_000)  # 005930 보유 평가 7,200,000 원(명세 예시)
+    result = await orders.check(_buy(qty="20", price="72000"))  # +1,440,000
+    assert result.ok is False
+    assert any("보유 상한" in r for r in result.reasons)
+    assert (await orders.check(_buy(qty="10", price="72000"))).ok is True  # +720,000 → 7,920,000
+
+
+async def test_daily_buy_count(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 같은 종목 오늘 매수 횟수가 한도에 닿으면 막는다."""
+    set_limits(store, per_symbol_daily_buys=1)
+    store.order_add("chat", "005930", "BUY", {}, "72000", "submitted")
+    result = await orders.check(_buy())
+    assert result.ok is False
+    assert any("매수 횟수" in r for r in result.reasons)
+
+
+async def test_tag_weight_warns_not_blocks(fake_toss, store, orders):
+    """[task:toss-trader:T-12] 태그 비중 초과는 막지 않고 경고만 한다."""
+    set_limits(store, per_tag_weight_pct=50)
+    store.tags_set("005930", ["반도체"])
+    result = await orders.check(_buy())
+    assert result.ok is True
+    assert len(result.warnings) == 1 and "반도체" in result.warnings[0]
+
+
+async def test_leverage_blocked(fake_toss, store, orders):
+    """[task:toss-trader:T-12] leverageFactor 가 1 이 아닌 상품(레버리지·인버스) 매수는 막는다."""
+    set_limits(store)
+    fake_toss.set("GET /api/v1/prices", {"result": [{"symbol": "SOXS", "lastPrice": "20", "currency": "USD"}]})
+    fake_toss.set("GET /api/v1/stocks", {"result": [stock_info("SOXS", leverage="-3")]})
+    result = await orders.check(_buy("SOXS", qty="1", price=None, order_type="MARKET"))
+    assert result.ok is False
+    assert any("레버리지" in r for r in result.reasons)
+
+    fake_toss.set("GET /api/v1/stocks", {"result": [stock_info("SOXS", leverage="1")]})
+    assert (await orders.check(_buy("SOXS", qty="1", price=None, order_type="MARKET"))).ok is True

@@ -16,3 +16,103 @@ class TelegramNotifier:
     async def send(self, text: str, buttons: list[tuple[str, str]] | None = None) -> None:
         markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=data) for label, data in buttons]]) if buttons else None
         await self.bot.send_message(chat_id=self.chat_id, text=text, reply_markup=markup)
+
+
+STATE_REPLIES = {
+    "submitted": "✅ 주문이 접수됐습니다.",
+    "blocked": "⛔ 한도에 걸려 주문하지 않았습니다.",
+    "rejected": "⛔ 토스가 주문을 거절했습니다.",
+    "unknown": "⚠️ 주문 결과를 알 수 없습니다. 토스 앱에서 확인해 주세요.",
+    "expired": "⌛ 10분이 지나 만료된 요청입니다. 다시 요청해 주세요.",
+    "already-handled": "이미 처리된 요청입니다.",
+    "not-found": "요청을 찾지 못했습니다.",
+    "cancelled": "취소했습니다.",
+    "ignored": "",
+}
+
+
+def _parse_id(data: str) -> int | None:
+    _, _, raw = data.partition(":")
+    return int(raw) if raw.isdigit() else None
+
+
+async def handle_callback(data: str, chat_id: int, orders, store) -> str:
+    """텔레그램 인라인 버튼. ok/no: 주문 확인·취소, ra/rn: 규칙 활성화·거절."""
+    target = _parse_id(data)
+    if target is None:
+        return ""
+    kind = data.split(":", 1)[0]
+    if kind == "ok":
+        state = await orders.confirm(target, chat_id)
+    elif kind == "no":
+        state = await orders.cancel_request(target, chat_id)
+    elif kind in ("ra", "rn"):
+        if chat_id != orders.allowed_chat_id:
+            return ""
+        new_state = "active" if kind == "ra" else "off"
+        changed = store.rule_set_state(target, new_state, from_states=("pending",))
+        if not changed:
+            return "이미 처리된 규칙입니다."
+        return f"규칙 #{target} 을(를) 켰습니다. 조건이 맞으면 확인 없이 주문합니다." if kind == "ra" else f"규칙 #{target} 을(를) 거절했습니다."
+    else:
+        return ""
+    return STATE_REPLIES.get(state, state)
+
+
+def _limits_text(store) -> str:
+    from .orders import LIMIT_LABELS, LIMIT_NAMES
+
+    limits = store.limits()
+    lines = [f"{name} = {limits.get(name, '미설정')}  ({LIMIT_LABELS[name]})" for name in LIMIT_NAMES]
+    missing = [n for n in LIMIT_NAMES if n not in limits]
+    footer = "\n⚠️ 미설정 한도가 있어 모든 주문이 막혀 있습니다." if missing else ""
+    return "현재 한도\n" + "\n".join(lines) + footer + "\n바꾸기: /setlimit <이름> <값>"
+
+
+def _set_limit(store, args: list[str]) -> str:
+    from decimal import Decimal, InvalidOperation
+
+    from .orders import LIMIT_NAMES
+
+    if len(args) != 2:
+        return "사용법: /setlimit <이름> <값>"
+    name, raw = args
+    if name not in LIMIT_NAMES:
+        return f"모르는 한도 이름입니다: {name}\n가능: {', '.join(LIMIT_NAMES)}"
+    try:
+        value = Decimal(raw.replace(",", ""))
+    except InvalidOperation:
+        value = Decimal(-1)
+    if not value.is_finite() or value <= 0 or (name == "per_symbol_daily_buys" and value != value.to_integral_value()):
+        return "한도는 양수여야 합니다(매수 횟수는 정수)."
+    store.limit_set(name, str(value))
+    return f"{name} = {value} 로 바꿨습니다."
+
+
+def _rules_text(store) -> str:
+    rules = [r for r in store.rule_list() if r["state"] in ("pending", "active")]
+    if not rules:
+        return "켜져 있거나 대기 중인 규칙이 없습니다."
+    return "\n".join(f"#{r['id']} [{r['state']}] {r['symbol']} {r['op']} {r['price']} → {r['side']} "
+                     f"{r['amount_krw'] or ''}{'원' if r['amount_krw'] else (r['quantity'] or '') + '주'}" for r in rules)
+
+
+async def handle_command(text: str, chat_id: int, store, client, allowed_chat_id: int) -> str:
+    """텔레그램 명령. 한도는 여기(사람)에서만 바꾼다."""
+    if chat_id != allowed_chat_id:
+        return ""
+    command, *args = text.strip().split()
+    command = command.split("@", 1)[0]
+    if command == "/limits":
+        return _limits_text(store)
+    if command == "/setlimit":
+        return _set_limit(store, args)
+    if command == "/resume":
+        client.unblock()
+        return "감시·주문을 다시 시작합니다. 다시 막히면 IP 등록을 확인해 주세요."
+    if command == "/rules":
+        return _rules_text(store)
+    if command == "/ruleoff" and args and args[0].isdigit():
+        changed = store.rule_set_state(int(args[0]), "off", from_states=("pending", "active"))
+        return f"규칙 #{args[0]} 을(를) 껐습니다." if changed else "켜진 규칙이 아닙니다."
+    return "명령: /limits, /setlimit <이름> <값>, /rules, /ruleoff <번호>, /resume"
