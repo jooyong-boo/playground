@@ -145,8 +145,12 @@ class OrderService:
         est = await self._estimate(intent, fx)
         if intent.side == "SELL":
             # 매도는 금액 한도가 없다. 보유 수량만 미리 본다(토스 거절 insufficient-sellable-quantity 를 [확인] 전에).
+            # 매도 가능 수량은 이미 걸어 둔 매도 주문을 뺀 값. 보유 목록과 둘 중 작은 쪽을 쓴다.
             holdings = await self.client.get("/api/v1/holdings", account=True)
             held = next((Decimal(i["quantity"]) for i in holdings.get("items") or [] if i["symbol"] == intent.symbol), Decimal(0))
+            if held > 0:
+                sellable = await self.client.get("/api/v1/sellable-quantity", {"symbol": intent.symbol}, account=True)
+                held = min(held, Decimal(sellable["sellableQuantity"]))
             if intent.quantity is not None and intent.quantity > held:
                 return LimitCheck(False, [f"보유 수량 부족: 보유 {held:,}주 < 매도 {intent.quantity:,}주"], est_krw=est)
             return LimitCheck(True, est_krw=est)

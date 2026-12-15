@@ -54,3 +54,19 @@ async def test_buy_over_buying_power_blocked(fake_toss, store, notifier, orders)
     assert fake_toss.calls_to(BUYING_POWER)[-1].url.params["currency"] == "USD"
     fake_toss.set(BUYING_POWER, {"result": {"currency": "USD", "cashBuyingPower": "150"}})
     assert (await orders.request(_intent("MSFT", "BUY", "1", "100")))["state"] == "awaiting_confirm"
+
+
+async def test_sell_blocked_when_already_listed(fake_toss, store, notifier, orders):
+    """[task:toss-trader:T-31] 보유는 100주라도 이미 매도 주문을 걸어 둬 매도 가능 수량이 0이면 '보유 수량 부족'으로 막는다."""
+    set_limits(store)
+    fake_toss.set("GET /api/v1/sellable-quantity", {"result": {"sellableQuantity": "0"}})
+    again = await orders.request(_intent("005930", "SELL", "100", "99000"))
+    assert again["state"] == "blocked" and any("보유 수량 부족" in r for r in again["reasons"])
+    assert fake_toss.calls_to("GET /api/v1/sellable-quantity")[-1].url.params["symbol"] == "005930"
+
+
+async def test_buy_exactly_buying_power_allowed(fake_toss, store, notifier, orders):
+    """[task:toss-trader:T-32] 예상 금액이 매수가능금액과 정확히 같으면 통과한다(넘을 때만 막는다)."""
+    set_limits(store)
+    fake_toss.set(BUYING_POWER, {"result": {"currency": "KRW", "cashBuyingPower": "72000"}})
+    assert (await orders.request(_intent("005930", "BUY", "1", "72000")))["state"] == "awaiting_confirm"
