@@ -19,7 +19,7 @@
 6. 상시 실행 등록:
    ```sh
    uv sync --frozen
-   sed "s#__INSTALL_DIR__#$PWD#g" deploy/com.boo.toss-trader.plist > ~/Library/LaunchAgents/com.boo.toss-trader.plist
+   sed -e "s#__INSTALL_DIR__#$PWD#g" -e "s#__HOME__#$HOME#g" deploy/com.boo.toss-trader.plist > ~/Library/LaunchAgents/com.boo.toss-trader.plist
    launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.boo.toss-trader.plist
    tail -f data/toss-trader.log
    ```

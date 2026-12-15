@@ -249,3 +249,41 @@ async def test_daily_summary_once_after_kr_close(client, store, orders, notifier
     summaries = [t for t in notifier.texts if "AI 결산" in t]
     assert len(summaries) == 1
     assert "주문 1건" in summaries[0] and "체결" in summaries[0] and "005930 2" in summaries[0]
+
+
+def test_codex_private_home_has_only_login(tmp_path):
+    """[task:toss-trader-agent:T-22] Codex 는 사용자 ~/.codex(AGENTS.md·hooks·플러그인)를 물려받지 않고, 로그인 파일만 둔 전용 CODEX_HOME 으로 돈다."""
+    user = tmp_path / "user-codex"
+    user.mkdir()
+    (user / "auth.json").write_text("{}")
+    (user / "AGENTS.md").write_text("개발 지시")
+    seen = {}
+
+    async def spawn(*args, **kwargs):
+        home = Path(kwargs["env"]["CODEX_HOME"])
+        seen["home"], seen["files"] = home, sorted(os.listdir(home))
+        seen["auth"] = (home / "auth.json").resolve()
+        Path(args[args.index("-o") + 1]).write_text(GOOD)
+        return FakeProc()
+
+    asyncio.run(CodexRunner("http://x/agent-mcp", "tok", spawn=spawn, user_codex_home=user)("p"))
+    assert seen["home"] != user and seen["files"] == ["auth.json"]
+    assert seen["auth"] == (user / "auth.json").resolve()
+
+
+async def test_codex_spawn_and_missing_output_count_as_failures(agent_off, notifier, fake_toss):
+    """[task:toss-trader-agent:T-03] codex 실행 파일을 못 찾거나 결과 파일이 없어도 주문 없이 건너뛰고 3번 연속이면 알린다."""
+    async def missing(*args, **kwargs):
+        raise FileNotFoundError("codex")
+
+    with pytest.raises(CodexFailed) as failed:
+        await CodexRunner("http://x", "t", spawn=missing)("p")
+    assert failed.value.kind == "spawn"
+    with pytest.raises(CodexFailed) as failed:
+        await CodexRunner("http://x", "t", spawn=spawner(FakeProc()))("p")
+    assert failed.value.kind == "no-output"
+    agent_off.runner = CodexRunner("http://x", "t", spawn=missing)
+    for _ in range(3):
+        await agent_off.round("KR", "swing")
+    assert len([t for t in notifier.texts if "3번 연속" in t]) == 1
+    assert fake_toss.calls_to("POST /api/v1/orders") == []

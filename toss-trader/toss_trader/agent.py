@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 
 MAX_DECISIONS = 3
 PRICE_BAND = Decimal("0.02")
-FINAL_STATES = ("FILLED", "CANCELED", "REJECTED", "REPLACED")
+# 끝나지 않은 토스 주문 상태. 목록에 없는 상태는 끝난 것으로 본다(명세 OrderStatus). None = 아직 조회 전.
+OPEN_STATES = (None, "PENDING", "PENDING_CANCEL", "PENDING_REPLACE", "PARTIAL_FILLED")
 FAILURE_ALERT = 3
 REJECT_COOLDOWN_SECONDS = 30 * 86400
 RECENT_DECISIONS = 20
@@ -107,6 +108,7 @@ class Agent:
         self.now = now
         self.profile_path = Path(profile_path)
         self._failures = 0
+        self._bad_orders: set[int] = set()
         self._lock = asyncio.Lock()
 
     # 상태
@@ -120,7 +122,7 @@ class Agent:
     def _open_orders(self) -> list[dict]:
         """끝나지 않았거나 결과를 모르는 AI 주문. ponytail: AI 주문 전체를 훑는다, 많아지면 SQL 로 거른다."""
         return [o for o in self.store.ai_orders() if o["state"] in ("submitting", "unknown")
-                or (o["state"] == "submitted" and o["broker_state"] not in FINAL_STATES)]
+                or (o["state"] == "submitted" and o["broker_state"] in OPEN_STATES)]
 
     async def _held(self) -> dict[str, Decimal]:
         holdings = await self.client.get("/api/v1/holdings", account=True)
@@ -136,17 +138,28 @@ class Agent:
         for order in self._open_orders():
             if order["state"] != "submitted" or not order["toss_order_id"]:
                 continue
+            try:
+                await self._settle_one(order, market)
+            except (ValueError, KeyError, TypeError) as exc:
+                # 장부가 맞지 않는 주문 하나 때문에 라운드 전체를 멈추지 않는다. 이 주문은 열린 채로 남아 종목 잠금이 유지된다.
+                log.warning("AI 주문 체결 반영 실패 #%s: %s", order["id"], exc)
+                if order["id"] not in self._bad_orders:
+                    self._bad_orders.add(order["id"])
+                    await self.notifier.send(f"⚠️ AI 주문 #{order['id']} {order['symbol']} 체결 수량을 반영하지 못했습니다. "
+                                             "토스 앱에서 확인해 주세요. 그 종목은 새 AI 주문을 내지 않습니다.")
+
+    async def _settle_one(self, order: dict, market: str | None) -> None:
+        detail = await self._detail(order)
+        if detail["status"] in OPEN_STATES and market is not None and market_of(order["symbol"]) == market:
+            try:
+                await self.client.post(f"/api/v1/orders/{order['toss_order_id']}/cancel", {})
+            except IpBlocked:
+                raise
+            except TossError as exc:
+                log.warning("AI 주문 취소 실패 #%s: %s", order["id"], exc.code)
             detail = await self._detail(order)
-            if detail["status"] not in FINAL_STATES and market is not None and market_of(order["symbol"]) == market:
-                try:
-                    await self.client.post(f"/api/v1/orders/{order['toss_order_id']}/cancel", {})
-                except IpBlocked:
-                    raise
-                except TossError as exc:
-                    log.warning("AI 주문 취소 실패 #%s: %s", order["id"], exc.code)
-                detail = await self._detail(order)
-            filled = Decimal(str((detail.get("execution") or {}).get("filledQuantity") or 0))
-            self.store.ai_credit(order["id"], filled, detail["status"])
+        filled = Decimal(str((detail.get("execution") or {}).get("filledQuantity") or 0))
+        self.store.ai_credit(order["id"], filled, detail["status"])
 
     # 결정 검사·실행
     async def _reject(self, intent: OrderIntent, market: str, held: dict, approved: set, open_orders: list) -> str | None:

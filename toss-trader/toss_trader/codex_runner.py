@@ -16,6 +16,7 @@ from pathlib import Path
 SCHEMA_PATH = Path(__file__).with_name("agent_schema.json")
 TIMEOUT_SECONDS = 300
 ENV_KEYS = ("PATH", "HOME", "CODEX_HOME")
+AUTH_FILE = "auth.json"
 SYMBOL = re.compile(r"[A-Z0-9.]{1,12}")
 USAGE_LIMIT_HINTS = ("usage limit", "rate limit", "quota")
 
@@ -50,10 +51,10 @@ class CodexFailed(Exception):
         self.kind = kind
 
 
-def build_command(schema_path: str, agent_mcp_url: str, last_message_path: str) -> list[str]:
+def build_command(schema_path: str, agent_mcp_url: str, last_message_path: str, codex: str = "codex") -> list[str]:
     server = "mcp_servers.trader"
     return [
-        "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+        codex, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
         "--sandbox", "read-only", "--output-schema", schema_path, "-o", last_message_path,
         "-c", f'{server}.url="{agent_mcp_url}"',
         "-c", f'{server}.bearer_token_env_var="AGENT_MCP_TOKEN"',
@@ -62,9 +63,18 @@ def build_command(schema_path: str, agent_mcp_url: str, last_message_path: str) 
     ]
 
 
-def codex_env(token: str, base: dict | None = None) -> dict:
+def codex_env(token: str, base: dict | None = None, codex_home: str | None = None) -> dict:
     base = os.environ if base is None else base
-    return {**{k: base[k] for k in ENV_KEYS if base.get(k)}, "AGENT_MCP_TOKEN": token}
+    env = {**{k: base[k] for k in ENV_KEYS if base.get(k)}, "AGENT_MCP_TOKEN": token}
+    return {**env, "CODEX_HOME": codex_home} if codex_home else env
+
+
+def _private_home(user_codex_home: Path) -> Path:
+    """로그인 파일(auth.json)만 링크한 빈 CODEX_HOME. --ignore-user-config 는 config.toml 만 막고
+    AGENTS.md·hooks·플러그인은 CODEX_HOME 에서 그대로 읽으므로 홈 자체를 바꾼다."""
+    home = Path(tempfile.mkdtemp(prefix="toss-agent-home-"))
+    (home / AUTH_FILE).symlink_to(user_codex_home / AUTH_FILE)
+    return home
 
 
 def _decimal(value) -> Decimal | None:
@@ -99,19 +109,27 @@ def parse_output(raw: str) -> RoundOutput:
 class CodexRunner:
     """Agent 가 부르는 판단 함수: prompt → RoundOutput."""
 
-    def __init__(self, agent_mcp_url: str, token: str, spawn=None, timeout: float = TIMEOUT_SECONDS):
+    def __init__(self, agent_mcp_url: str, token: str, spawn=None, timeout: float = TIMEOUT_SECONDS,
+                 codex: str = "codex", user_codex_home: Path | None = None):
         self.agent_mcp_url = agent_mcp_url
         self.token = token
         self.spawn = spawn or asyncio.create_subprocess_exec
         self.timeout = timeout
+        self.codex = codex
+        self.user_codex_home = user_codex_home or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
     async def __call__(self, prompt: str) -> RoundOutput:
         workdir = Path(tempfile.mkdtemp(prefix="toss-agent-"))
         last = Path(tempfile.mkdtemp(prefix="toss-agent-out-")) / "last.json"
+        home = _private_home(self.user_codex_home)
         try:
-            proc = await self.spawn(*build_command(str(SCHEMA_PATH), self.agent_mcp_url, str(last)),
-                                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
-                                    stderr=asyncio.subprocess.PIPE, cwd=str(workdir), env=codex_env(self.token))
+            try:
+                proc = await self.spawn(*build_command(str(SCHEMA_PATH), self.agent_mcp_url, str(last), self.codex),
+                                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
+                                        stderr=asyncio.subprocess.PIPE, cwd=str(workdir),
+                                        env=codex_env(self.token, codex_home=str(home)))
+            except OSError as exc:
+                raise CodexFailed("spawn") from exc
             try:
                 _, err = await asyncio.wait_for(proc.communicate(prompt.encode()), self.timeout)
             except TimeoutError:
@@ -121,7 +139,10 @@ class CodexRunner:
             if proc.returncode != 0:
                 text = (err or b"").decode(errors="replace").lower()
                 raise CodexFailed("usage-limit" if any(h in text for h in USAGE_LIMIT_HINTS) else f"exit-{proc.returncode}")
+            if not last.exists():
+                raise CodexFailed("no-output")
             return parse_output(last.read_text())
         finally:
+            shutil.rmtree(home, ignore_errors=True)
             shutil.rmtree(workdir, ignore_errors=True)
             shutil.rmtree(last.parent, ignore_errors=True)

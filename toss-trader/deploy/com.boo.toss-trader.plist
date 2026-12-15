@@ -9,6 +9,9 @@
     <string>/opt/homebrew/bin/uv</string><string>run</string><string>--frozen</string>
     <string>python</string><string>-m</string><string>toss_trader</string>
   </array>
+  <!-- AI 매매는 codex CLI 를 띄운다. launchd 기본 PATH 에는 ~/.local/bin·homebrew 가 없다. -->
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
   <key>WorkingDirectory</key><string>__INSTALL_DIR__</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

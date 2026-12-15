@@ -295,3 +295,18 @@ async def test_candidates_need_telegram_approval(agent, store, notifier, client,
     now["t"] = KR_OPEN + timedelta(days=31)
     await agent.propose((Candidate("051910", "다시"),))
     assert len(notifier.sent) == sent + 1
+
+
+async def test_unlisted_status_keeps_lock_and_bad_fill_skips_only_that_order(agent, store, notifier, market):
+    """[task:toss-trader-agent:T-15] 열린 상태 목록에 없는 상태는 끝난 것으로 보고, 체결 수량이 이상한 주문은 그 주문만 건너뛰고 알린다(잠금 유지)."""
+    store.watch_upsert("000660", None, None, None)
+    await agent.apply(out(dec("005930", "BUY", "1", "72000")), "KR")
+    await agent.apply(out(dec("000660", "BUY", "1", "100000")), "KR")
+    market.set(ORDER_DETAIL, [order_detail("PARTIAL_FILLED", "5"), order_detail("EXPIRED", "0")])
+    await agent.settle(None)
+    assert any("체결 수량" in t for t in notifier.texts)
+    # 최신 주문(#2 000660)부터 반영: #2 는 주문 1주에 체결 5주라 건너뛰고 잠금 유지, #1 은 목록에 없는 상태라 끝남
+    assert states(await agent.apply(out(dec("000660", "BUY", "1", "100000")), "KR")) == ["blocked"]
+    assert "미확정" in blocked_reason(store, "000660")
+    assert store.order_get(1)["broker_state"] == "EXPIRED"
+    assert states(await agent.apply(out(dec("005930", "BUY", "1", "72000")), "KR")) == ["submitted"]
