@@ -9,10 +9,13 @@ import pytest
 import respx
 
 from toss_trader.config import Settings
+from toss_trader.store import Store
 from toss_trader.toss import TossClient
 
 BASE = "https://toss.test"
 EXAMPLES = json.loads((Path(__file__).parent / "fixtures" / "toss_examples.json").read_text())
+# 명세 예시는 다음 페이지가 있다고 하지만 가짜 서버는 같은 페이지만 돌려주므로 기본은 한 페이지로 둔다.
+EXAMPLES["GET /api/v1/transactions"]["result"].update(hasNext=False, nextCursor=None)
 
 
 def _template_key(method: str, path: str) -> str | None:
@@ -100,3 +103,18 @@ async def _no_sleep(_seconds: float) -> None:
 @pytest.fixture
 def client(fake_toss, clock):
     return TossClient(settings(), now=clock, sleep=_no_sleep)
+
+
+@pytest.fixture
+def store():
+    return Store(":memory:")
+
+
+async def call_tool(server, name: str, args: dict | None = None) -> dict:
+    result = await server.call_tool(name, args or {})
+    assert not result.is_error, result.content
+    return json.loads(result.content[0].text)
+
+
+def result_of(key: str):
+    return copy.deepcopy(EXAMPLES[key]["result"])
