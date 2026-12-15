@@ -142,6 +142,57 @@ def tone_ending(sentence: str, wrong: str, fixed: str) -> bool:
     return at_end and len(w) == len(f) and w[:-1] == f[:-1] and w[-1] != f[-1] and w[-1] in TONE_ENDINGS
 
 
+TONE_PAIRS = {("머", "뭐"), ("구", "고"), ("져", "죠"), ("등", "든"), ("땡", "당")}  # 일부러 쓰는 구어체 글자 → 표준어
+# 앞말에 붙여 쓰는 뒷말의 첫 글자: 하다·되다·시키다·이다 활용형, 자주 띄워 쓰는 조사·어미·의존 명사
+JOIN_STARTS = (
+    "하", "해", "했", "한", "할", "함", "합", "되", "돼", "됐", "된", "될", "됨", "됩", "시키", "시켜", "시켰",
+    "이", "입", "였", "인", "일", "임", "라",
+    "에", "도", "지", "게", "밖", "은", "는", "을", "를", "가", "로", "으", "의", "만", "까", "부터", "처럼", "보다", "께",
+)
+LATIN = re.compile(r"[A-Za-z0-9]+")
+
+
+def _space_at(s: str) -> set[int]:
+    """공백 뒤 글자의 위치(공백을 뺀 글자 기준)."""
+    out, i = set(), 0
+    for c in s:
+        if c.isspace():
+            out.add(i)
+        else:
+            i += 1
+    return out
+
+
+def _middle(w: str, f: str) -> tuple[str, str, str]:
+    """공백 뺀 두 말의 (같은 앞부분, 다른 가운데 w, 다른 가운데 f)."""
+    i = 0
+    while i < min(len(w), len(f)) and w[i] == f[i]:
+        i += 1
+    j = 0
+    while j < min(len(w), len(f)) - i and w[-1 - j] == f[-1 - j]:
+        j += 1
+    return w[:i], w[i:len(w) - j], f[i:len(f) - j]
+
+
+def drop_reason(sentence: str, wrong: str, fixed: str) -> str:
+    """말투·오탐으로 보고 뺄 지적이면 그 이유, 아니면 빈 문자열."""
+    if LATIN.findall(wrong) != LATIN.findall(fixed):
+        return "영문·숫자 바뀜"
+    w, f = _bare(wrong), _bare(fixed)
+    if w == f:
+        if wrong not in sentence:
+            return "원문에 없음"  # 엔진이 괄호·코드 자리를 지우고 띄어쓰기를 고친 것(철자 지적은 문장부호 차이로 다를 수 있어 남긴다)
+        if fixed.replace(" 님", "님") == wrong:
+            return "이름 뒤 님"
+        if any(not w[i:].startswith(JOIN_STARTS) for i in _space_at(wrong) - _space_at(fixed)):
+            return "붙여 쓸 말이 아님"
+        return ""
+    pre, a, b = _middle(w, f)
+    if (a, b) in TONE_PAIRS or ((a, b) == ("고", "야") and pre.endswith("뭐")):
+        return "구어체 짝"
+    return ""
+
+
 def is_silent(env) -> bool:
     """SPELL_SILENT=1 이면 답글 없이 기록만."""
     return env.get("SPELL_SILENT") == "1"
@@ -244,10 +295,11 @@ def handle_message(event: dict, slack, engine: Engine, history: Path | None = No
     modes = current_modes()  # 앱 메뉴에서 끈 묶음은 메시지마다 다시 읽어 뺀다
     fixes = [f for f in fixes if wanted(f, modes)]  # 끈 종류만 있는 지적은 Jev 에도 보내지 않게 먼저 뺀다
     sentence = " ".join(lines)
-    tone = [f for f in fixes if tone_ending(sentence, *f)]
-    if tone:
-        log.info("말투 끝 글자라 뺀 지적: %s", " / ".join(f"{w}→{r}" for w, r in tone))
-    fixes = [f for f in fixes if f not in tone]  # 말투 끝 글자만 바꾼 지적은 빼고
+    reasons = {f: "말투 끝 글자" if tone_ending(sentence, *f) else drop_reason(sentence, *f) for f in fixes}
+    dropped = {f: r for f, r in reasons.items() if r}
+    if dropped:
+        log.info("말투·오탐 규칙으로 뺀 지적: %s", " / ".join(f"{w}→{x}({r})" for (w, x), r in dropped.items()))
+    fixes = [f for f in fixes if f not in dropped]  # 말투·오탐 규칙에 걸린 지적은 빼고
     if gate:
         fixes = gate(sentence, fixes)  # Jev 가 맞다고 본 지적만
     text = format_reply(fixes, modes)

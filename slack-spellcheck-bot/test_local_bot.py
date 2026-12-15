@@ -388,3 +388,93 @@ def test_reply_drops_tone_ending(engine, monkeypatch):
     monkeypatch.setattr(engine, "suggest", lambda line: [("됬다", "됐다"), ("그랬슴", "그랬음")])
     slack = run({**EVENT, "text": "회의 됬다 내가 언제 그랬슴"}, engine)
     assert "됬다" in slack.posts[0]["text"] and "그랬슴" not in slack.posts[0]["text"]
+
+
+def test_drop_not_in_sentence():
+    """[task:slack-tone-pairs:T-01] 틀린 말이 판정 문장에 그대로 없으면 뺀다."""
+    assert local_bot.drop_reason("시간적 여유나 휴식(겨를)을 준다는 뜻", "휴식겨를을", "휴식 겨를을") == "원문에 없음"
+    assert local_bot.drop_reason("계정 중에서  라는 거", "중에서 라는", "중에서라는") == "원문에 없음"
+    assert local_bot.drop_reason("그거 됬는데,그래서", "됬는데그래서", "됐는데 그래서") == ""  # 철자 지적은 남긴다
+
+
+@pytest.mark.parametrize("sentence,wrong,fixed", [
+    ("성경님", "성경님", "성경 님"),
+    ("주용님 오늘 배포하실거 있나요", "주용님", "주용 님"),
+])
+def test_drop_name_nim(sentence, wrong, fixed):
+    """[task:slack-tone-pairs:T-02] 이름 뒤 님만 띄운 지적은 뺀다."""
+    assert local_bot.drop_reason(sentence, wrong, fixed) == "이름 뒤 님"
+
+
+@pytest.mark.parametrize("sentence,wrong,fixed", [
+    ("무즈가 머지", "머지", "뭐지"),
+    ("와 10마넌으로 머하지", "머하지", "뭐하지"),
+    ("진심으로 스트레스 받구요", "받구요", "받고요"),
+    ("그래도 내일 뭐 잘드시겠져", "잘드시겠져", "잘드시겠죠"),
+    ("알거등요", "알거등요", "알거든요"),
+    ("별로 안땡기네요", "안땡기네요", "안당기네요"),
+    ("뭐고 영상 재생이 왜 안돼", "뭐고", "뭐야"),
+])
+def test_drop_tone_pairs(sentence, wrong, fixed):
+    """[task:slack-tone-pairs:T-03] 구어체 짝 한 글자만 바꾼 지적은 위치와 상관없이 뺀다."""
+    assert local_bot.drop_reason(sentence, wrong, fixed) == "구어체 짝"
+
+
+@pytest.mark.parametrize("sentence,wrong,fixed", [
+    ("회의 정리 됬나요", "정리 됬나요", "정리됐나요"),
+    ("로컬이였어요", "로컬이였어요", "로컬이었어요"),
+    ("며칠전애", "며칠전애", "며칠 전에"),
+    ("하던가", "하던가", "하든가"),
+    ("이런것도 적히면 웃기겟다", "웃기겟다", "웃기겠다"),
+    ("뭐고 영상 재생이 왜 안돼", "안돼", "안 돼"),
+    ("두분 다 생일 축하드립니다", "두분", "두 분"),
+    ("근데 오늘 일 제대로 안해서", "안해서", "안 해서"),
+    ("100만원도 안되긴하네요", "100만원도 안되긴하네요", "100만 원도 안 되긴 하네요"),
+    ("답장 하겠냐고", "답장 하겠냐고", "답장하겠냐고"),
+    ("계획대로 라길래", "계획대로 라길래", "계획대로라길래"),
+])
+def test_keep_real_fixes(sentence, wrong, fixed):
+    """[task:slack-tone-pairs:T-04] 철자·띄어쓰기 지적은 남는다."""
+    assert local_bot.drop_reason(sentence, wrong, fixed) == ""
+
+
+def test_drop_latin_changed():
+    """[task:slack-tone-pairs:T-06] 영문·숫자가 바뀌는 지적은 뺀다."""
+    s = "오늘 prod 배포하기전에 포함시킬거"
+    assert local_bot.drop_reason(s, "prod 배포하기전에 포함시킬거", "pd 배포하기 전에 포함시킬 거") == "영문·숫자 바뀜"
+    assert local_bot.drop_reason("80만원", "80만원", "80만 원") == ""
+
+
+@pytest.mark.parametrize("sentence,wrong,fixed", [
+    ("그냥 와서", "그냥 와서", "그냥와서"),
+    ("제가 내일 집에 오는데 굳이", "집에 오는데", "집에오는데"),
+    ("이 시대 최고의 연프 나는솔로", "연프 나는솔로", "연프나는 솔로"),
+])
+def test_drop_wrong_join(sentence, wrong, fixed):
+    """[task:slack-tone-pairs:T-07] 공백을 없앤 뒷말이 하다·되다·이다 활용형이나 조사·어미가 아니면 뺀다."""
+    assert local_bot.drop_reason(sentence, wrong, fixed) == "붙여 쓸 말이 아님"
+
+
+@pytest.mark.parametrize("wrong,fixed", [
+    ("답장 하겠냐고", "답장하겠냐고"),
+    ("계획대로 라길래", "계획대로라길래"),
+    ("정리 했어요", "정리했어요"),
+    ("공부 됐다", "공부됐다"),
+    ("학생 입니다", "학생입니다"),
+    ("완료 시켰어요", "완료시켰어요"),
+    ("학교 에서", "학교에서"),
+    ("나 도", "나도"),
+    ("할 지", "할지"),
+    ("갈 게요", "갈게요"),
+    ("수 밖에", "수밖에"),
+])
+def test_keep_right_join(wrong, fixed):
+    """[task:slack-tone-pairs:T-07] 활용형·조사·어미를 붙이는 지적은 남긴다."""
+    assert local_bot.drop_reason(f"그건 {wrong} 뭐", wrong, fixed) == ""
+
+
+def test_reply_drops_noise(engine, monkeypatch):
+    """[task:slack-tone-pairs:T-02] 님 띄우기 지적은 답글에서 빠지고 같은 메시지의 다른 지적은 남는다."""
+    monkeypatch.setattr(engine, "suggest", lambda line: [("주용님", "주용 님"), ("배포하실거", "배포하실 거")])
+    slack = run({**EVENT, "text": "주용님 오늘 배포하실거 있나요"}, engine)
+    assert "배포하실거" in slack.posts[0]["text"] and "주용님" not in slack.posts[0]["text"]
