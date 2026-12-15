@@ -69,6 +69,11 @@ class TossClient:
         self._expires_at = 0.0
         self._token_lock = asyncio.Lock()
         self._account_seq: str | None = None
+        # 허용 IP 거부를 한 번 받으면 사람이 /resume 할 때까지 모든 호출(감시·주문)을 멈춘다.
+        self.blocked = False
+
+    def unblock(self) -> None:
+        self.blocked = False
 
     async def _issue_token(self) -> None:
         if not self.settings.toss_allow_token_issue:
@@ -108,6 +113,15 @@ class TossClient:
         return self._account_seq
 
     async def _send(self, method: str, path: str, account: bool, **kw) -> httpx.Response:
+        if self.blocked:
+            raise IpBlocked("ip-blocked", "허용 IP 거부 뒤 멈춘 상태")
+        try:
+            return await self._send_once(method, path, account, **kw)
+        except IpBlocked:
+            self.blocked = True
+            raise
+
+    async def _send_once(self, method: str, path: str, account: bool, **kw) -> httpx.Response:
         token = await self._bearer()
         resp = await self._http.request(method, path, headers=await self._headers(token, account), **kw)
         if resp.status_code == 401:

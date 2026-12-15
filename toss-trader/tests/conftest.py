@@ -118,3 +118,20 @@ async def call_tool(server, name: str, args: dict | None = None) -> dict:
 
 def result_of(key: str):
     return copy.deepcopy(EXAMPLES[key]["result"])
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.sent: list[tuple[str, list[tuple[str, str]] | None]] = []
+
+    async def send(self, text: str, buttons=None) -> None:
+        self.sent.append((text, buttons))
+
+    @property
+    def texts(self) -> list[str]:
+        return [t for t, _ in self.sent]
+
+
+@pytest.fixture
+def notifier():
+    return FakeNotifier()

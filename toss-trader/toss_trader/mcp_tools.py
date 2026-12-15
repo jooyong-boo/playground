@@ -5,6 +5,7 @@
 """
 import functools
 import logging
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -40,7 +41,92 @@ def _safe(fn):
 def build_server(client, store, orders=None, notifier=None) -> MCPServer:
     server = MCPServer("toss-trader", instructions=INSTRUCTIONS)
     _register_read_tools(server, client, store)
+    _register_watch_tools(server, store)
     return server
+
+
+def _price_or_none(value: str | None) -> str | None:
+    """양수 가격 문자열을 정규화한다. 잘못되면 ValueError."""
+    if value is None:
+        return None
+    try:
+        price = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(value) from exc
+    if not price.is_finite() or price <= 0:
+        raise ValueError(value)
+    return str(price)
+
+
+def _bad_price(value) -> dict:
+    return {"error": "invalid-price", "message": f"가격은 0보다 큰 숫자여야 한다: {value}"}
+
+
+def _register_watch_tools(server: MCPServer, store) -> None:
+    tool = server.tool
+
+    def _with_tags(row: dict) -> dict:
+        return {**row, "tags": store.tags_all().get(row["symbol"], [])}
+
+    @tool(description="관심종목 추가. target_price(관심 매수가)를 주면 그 가격 '이하' 도달 알림이 자동으로 생긴다.")
+    async def watch_add(symbol: str, target_price: str | None = None, memo: str | None = None,
+                        tags: list[str] | None = None, name: str | None = None) -> dict:
+        try:
+            price = _price_or_none(target_price)
+        except ValueError:
+            return _bad_price(target_price)
+        store.watch_upsert(symbol, name, price, memo)
+        store.target_alert_set(symbol, price)
+        if tags is not None:
+            store.tags_set(symbol, tags)
+        return {"data": _with_tags(store.watch_get(symbol))}
+
+    @tool(description="관심종목 수정. 준 값만 바뀐다. clear_target=true 면 관심 매수가와 그 알림을 지운다.")
+    async def watch_update(symbol: str, target_price: str | None = None, memo: str | None = None,
+                           tags: list[str] | None = None, clear_target: bool = False) -> dict:
+        current = store.watch_get(symbol)
+        if current is None:
+            return {"error": "not-found", "message": f"관심종목에 없다: {symbol}"}
+        try:
+            price = None if clear_target else (_price_or_none(target_price) or current["target_price"])
+        except ValueError:
+            return _bad_price(target_price)
+        store.watch_upsert(symbol, None, price, memo)
+        store.target_alert_set(symbol, price)
+        if tags is not None:
+            store.tags_set(symbol, tags)
+        return {"data": _with_tags(store.watch_get(symbol))}
+
+    @tool(description="관심종목 삭제(관심 매수가 알림도 함께 지운다).")
+    async def watch_remove(symbol: str) -> dict:
+        removed = store.watch_remove(symbol)
+        store.target_alert_set(symbol, None)
+        return {"data": {"removed": removed}}
+
+    @tool(description="관심종목 목록(관심 매수가·메모·태그).")
+    async def watch_list() -> dict:
+        return {"data": [_with_tags(w) for w in store.watch_list()]}
+
+    @tool(description="종목 태그(산업 분류) 지정. 예: ['AI', '전력']. 포트폴리오 진단의 태그별 비중에 쓰인다.")
+    async def tag_set(symbol: str, tags: list[str]) -> dict:
+        store.tags_set(symbol, tags)
+        return {"data": {"symbol": symbol, "tags": store.tags_all().get(symbol, [])}}
+
+    @tool(description="가격 알림 추가. op 는 '<='(이하 도달) 또는 '>='(이상 도달). 한 번 울리면 꺼진다.")
+    async def alert_add(symbol: str, op: Literal["<=", ">="], price: str) -> dict:
+        try:
+            normalized = _price_or_none(price)
+        except ValueError:
+            return _bad_price(price)
+        return {"data": {"id": store.alert_add(symbol, op, normalized)}}
+
+    @tool(description="가격 알림 삭제.")
+    async def alert_remove(alert_id: int) -> dict:
+        return {"data": {"removed": store.alert_remove(alert_id)}}
+
+    @tool(description="가격 알림 목록(active=1 이 켜진 알림).")
+    async def alert_list() -> dict:
+        return {"data": store.alert_list()}
 
 
 def _register_read_tools(server: MCPServer, client, store) -> None:

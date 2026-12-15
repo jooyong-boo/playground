@@ -42,9 +42,11 @@ async def test_ip_forbidden_raises_ip_blocked(fake_toss, client):
     fake_toss.set("POST /oauth2/token", httpx.Response(403, json={"error": "access_denied", "error_description": "IP address not allowed"}))
     with pytest.raises(IpBlocked):
         await client.get("/api/v1/prices", {"symbols": "005930"})
+    # 차단은 사람이 풀 때까지 유지된다
+    assert client.blocked is True
     # 일반 권한 부족 403 은 IP 문제가 아니다
-    fake_toss.set("POST /oauth2/token", None)
     fake_toss.overrides.pop("POST /oauth2/token")
+    client.unblock()
     fake_toss.set("GET /api/v1/stocks", httpx.Response(403, json={"error": {"code": "forbidden", "message": "권한 부족"}}))
     with pytest.raises(TossError) as info:
         await client.get("/api/v1/stocks", {"symbols": "005930"})
