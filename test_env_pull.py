@@ -21,7 +21,9 @@ case "$1" in
   sync) [ "$state" = unlocked ] || exit 1; echo "Syncing complete." ;;
   get) [ "$state" = unlocked ] || {{ echo "Vault is locked." >&2; exit 1; }}
        [ "$3" = "slack-spellcheck-bot" ] && [ -f "$FAKE_NOTES" ] || {{ echo "Not found." >&2; exit 1; }}
-       [ -s "$FAKE_NOTES" ] || {{ echo "No notes available for this item." >&2; exit 1; }}  # 실제 bw 와 같게
+       [ "$2" = item ] && {{ echo '{{"name":"slack-spellcheck-bot"}}'; exit 0; }}
+       # 실제 bw 2026.11.2: get notes 는 빈 메모 항목을 걸러 내 Not found. 를 낸다
+       [ -s "$FAKE_NOTES" ] || {{ echo "Not found." >&2; exit 1; }}
        cat "$FAKE_NOTES" ;;
 esac
 """

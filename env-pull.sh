@@ -25,8 +25,10 @@ trap 'rm -f "$tmp"' EXIT
 # ponytail: bw get 은 이름 부분 검색이라 다른 항목 이름·메모에 같은 글자가 있으면 헷갈릴 수 있다. 문제 되면 bw list items 로 정확히 고른다.
 if ! err="$(bw get notes "$name" 2>&1 >"$tmp")"; then   # bw 오류 글에는 비밀값이 없다
   case "$err" in
-    *"No notes available"*) die "'$name' 보안 메모가 비어 있습니다. 앱에서 .env 내용을 붙여 넣으세요." ;;
-    *"Not found"*) die "Bitwarden 에 '$name' 보안 메모가 없습니다. 앱에서 이 이름으로 보안 메모를 만들고 .env 내용을 붙여 넣으세요." ;;
+    *"Not found"*)   # get notes 는 메모가 빈 항목도 Not found 로 낸다. 항목이 있으면 비어 있는 것
+      bw get item "$name" >/dev/null 2>&1 \
+        && die "'$name' 보안 메모가 비어 있습니다. 앱에서 .env 내용을 붙여 넣으세요."
+      die "Bitwarden 에 '$name' 보안 메모가 없습니다. 앱에서 이 이름으로 보안 메모를 만들고 .env 내용을 붙여 넣으세요." ;;
     *) die "'$name' 보안 메모를 받지 못했습니다: $err" ;;
   esac
 fi
