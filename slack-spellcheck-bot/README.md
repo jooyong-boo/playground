@@ -41,7 +41,8 @@ settings:
 ## 3. 로컬 실행 (맥)
 
 ```sh
-cp .env.example .env   # 토큰 3개 채우기
+../env-pull.sh slack-spellcheck-bot   # Bitwarden 에서 .env 받기 (루트 README 참고, 처음 한 번)
+# Bitwarden 을 안 쓰면: cp .env.example .env 후 토큰 3개 채우기
 uv venv && uv pip install -r requirements.txt
 set -a; source .env; set +a
 .venv/bin/python bot.py
