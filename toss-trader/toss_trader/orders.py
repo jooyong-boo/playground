@@ -144,6 +144,11 @@ class OrderService:
         fx = await usd_krw(self.client)
         est = await self._estimate(intent, fx)
         if intent.side == "SELL":
+            # 매도는 금액 한도가 없다. 보유 수량만 미리 본다(토스 거절 insufficient-sellable-quantity 를 [확인] 전에).
+            holdings = await self.client.get("/api/v1/holdings", account=True)
+            held = next((Decimal(i["quantity"]) for i in holdings.get("items") or [] if i["symbol"] == intent.symbol), Decimal(0))
+            if intent.quantity is not None and intent.quantity > held:
+                return LimitCheck(False, [f"보유 수량 부족: 보유 {held:,}주 < 매도 {intent.quantity:,}주"], est_krw=est)
             return LimitCheck(True, est_krw=est)
 
         lim = {k: Decimal(v) for k, v in limits.items() if k in LIMIT_NAMES}
@@ -174,6 +179,14 @@ class OrderService:
         held = values.get(intent.symbol, Decimal(0)) + pending
         if held + est > lim["per_symbol_holding_krw"]:
             reasons.append(f"종목 보유 상한 초과: 보유 {held:,.0f}원 + 이번 {est:,.0f}원 > {lim['per_symbol_holding_krw']:,.0f}원")
+
+        # 토스 API 에는 원화 자동환전이 없다. 미장은 달러 잔고로만 산다.
+        currency = "KRW" if kr else "USD"
+        power = Decimal((await self.client.get("/api/v1/buying-power", {"currency": currency}, account=True))["cashBuyingPower"])
+        rate = Decimal(1) if kr else fx
+        if est > power * rate:
+            reasons.append(f"매수가능금액 부족: 필요 약 {est / rate:,.2f} {currency} > 가능 {power:,.2f} {currency}"
+                           + ("" if kr else " (토스 앱에서 달러로 환전해 두어야 함)"))
 
         warnings = self._tag_warnings(intent.symbol, values, est, lim["per_tag_weight_pct"])
         return LimitCheck(not reasons, reasons, warnings, est)
