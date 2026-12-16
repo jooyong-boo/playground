@@ -348,7 +348,7 @@ def test_silent_records_without_reply(engine, tmp_path):
     assert slack.posts == []
     [row] = rows(history)
     assert row[2] == "오늘 회의 됬다 안되요" and "됬다→됐다" in row[3]
-    assert local_bot.is_silent({"SPELL_SILENT": "1"}) and not local_bot.is_silent({}) and not local_bot.is_silent({"SPELL_SILENT": "0"})
+    assert local_bot.is_silent({"SPELL_SILENT": "1"}) and not local_bot.is_silent({"SPELL_SILENT": "0"})
 
 
 def test_not_silent_by_default(engine, tmp_path):
@@ -478,3 +478,14 @@ def test_reply_drops_noise(engine, monkeypatch):
     monkeypatch.setattr(engine, "suggest", lambda line: [("주용님", "주용 님"), ("배포하실거", "배포하실 거")])
     slack = run({**EVENT, "text": "주용님 오늘 배포하실거 있나요"}, engine)
     assert "배포하실거" in slack.posts[0]["text"] and "주용님" not in slack.posts[0]["text"]
+
+
+def test_reply_follows_app_menu_file(tmp_path):
+    """[task:spell-alarm-menu-fixes:T-02] SPELL_SILENT 가 없으면 부를 때마다 slack-reply.txt 를 읽어 on 이면 답글, off·없음이면 기록만. SPELL_SILENT 가 있으면 그것을 따른다."""
+    f = tmp_path / "slack-reply.txt"
+    assert local_bot.is_silent({}, f)  # 파일 없음 → 기록만
+    f.write_text("on\n", encoding="utf-8")
+    assert not local_bot.is_silent({}, f)
+    f.write_text("off\n", encoding="utf-8")
+    assert local_bot.is_silent({}, f)
+    assert not local_bot.is_silent({"SPELL_SILENT": "0"}, f) and local_bot.is_silent({"SPELL_SILENT": "1"}, tmp_path / "x")

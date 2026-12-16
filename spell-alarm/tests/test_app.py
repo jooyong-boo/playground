@@ -41,7 +41,8 @@ def test_package_has_app_bundle_and_windowless_exe():
 def test_menu_items_and_score(tmp_path):
     """[task:spell-alarm-app:T-02] 메뉴는 상태 줄 다음에 감시 끄기(꺼져 있으면 켜기)·오늘 점수: N점·공부 노트 열기·기록 폴더 열기·종료."""
     on = _menu(tmp_path)
-    assert [t for t in on[1:] if "지적" not in t] == ["감시 끄기", "오늘 점수: 90점", "공부 노트 열기", "기록 폴더 열기", "종료"]  # 지적 켜기/끄기는 spell-modes
+    settings = ("지적", "슬랙 답글")  # 지적 켜기/끄기는 spell-modes, 슬랙 답글은 spell-alarm-menu-fixes
+    assert [t for t in on[1:] if not any(k in t for k in settings)] == ["감시 끄기", "오늘 점수: 90점", "공부 노트 열기", "기록 폴더 열기", "종료"]
     off = _menu(tmp_path, "--off")
     assert off[1] == "감시 켜기"
     assert on[0] != off[0]  # 상태 줄도 감시 중/꺼짐을 구분

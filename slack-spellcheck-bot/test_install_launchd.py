@@ -69,3 +69,15 @@ def test_protected_folders():
     home = Path.home()
     assert il.protected(home / "Documents" / "x" / ".env")
     assert not il.protected(home / ".config" / "spell-alarm" / "slack-bot.env")
+
+
+def test_plist_follows_app_menu_unless_pinned():
+    """[task:spell-alarm-menu-fixes:T-03] --silent·--modes 를 안 주면 SPELL_SILENT·SPELL_MODES 를 넣지 않고 .env 값도 지워 앱 메뉴를 따른다. 주면 그 값으로 고정한다."""
+    p = make(silent=None, modes=None)
+    assert "SPELL_SILENT" not in p["EnvironmentVariables"] and "SPELL_MODES" not in p["EnvironmentVariables"]
+    cmd = " ".join(p["ProgramArguments"])
+    assert "export SPELL_SILENT" not in cmd and "SPELL_MODES=" not in cmd
+    assert cmd.index("unset SPELL_SILENT SPELL_MODES") > cmd.index(". /y/.env")
+    pinned = " ".join(make(silent="0", modes="spacing")["ProgramArguments"])
+    assert "SPELL_SILENT=0" in pinned and "SPELL_MODES=spacing" in pinned
+    assert il.parser().parse_args([]).silent is None and il.parser().parse_args([]).modes is None

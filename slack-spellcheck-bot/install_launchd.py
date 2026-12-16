@@ -1,6 +1,7 @@
 """슬랙 봇을 LaunchAgent 로 등록·해제한다(로그인하면 켜지고, 죽으면 다시 켜진다).
 
     python install_launchd.py --env-file <.env 경로> [--silent 1] [--modes spelling,spacing]
+    (--silent·--modes 를 안 주면 spell-alarm 앱 메뉴의 슬랙 답글·맞춤법·띄어쓰기 설정을 따른다)
     python install_launchd.py --uninstall
 """
 import argparse
@@ -17,22 +18,20 @@ AGENTS = Path.home() / "Library" / "LaunchAgents"
 LOG = Path.home() / "Library" / "Application Support" / "spell-alarm" / "slack-bot.log"
 THROTTLE = 30  # .env·모델이 없어 바로 죽을 때 다시 켜는 간격(초). 기본 10초면 로그가 너무 빨리 쌓인다
 BOOTSTRAP_TRIES = 3  # 다시 설치할 때 이전 작업이 아직 내려가는 중이면 bootstrap 이 실패해 잠시 뒤 다시 한다
-# .env 를 읽은 뒤 설치할 때 준 값을 다시 넣고, Jev 키는 .env 에 있어도 지워 Jev 는 꺼진 채로 돈다
-COMMAND = ('set -a; . {env}; set +a; export SPELL_SILENT={silent} SPELL_MODES={modes}; unset TYPESAFE_API_KEY; '
+# .env 를 읽은 뒤 SPELL_SILENT·SPELL_MODES 는 지우고(앱 메뉴를 따르게) 설치할 때 준 값만 다시 넣는다.
+# Jev 키는 .env 에 있어도 지워 Jev 는 꺼진 채로 돈다
+COMMAND = ('set -a; . {env}; set +a; unset SPELL_SILENT SPELL_MODES; unset TYPESAFE_API_KEY; {pinned}'
            'exec {uv} run --no-project --with-requirements requirements.txt python local_bot.py')
 
 
-def plist(bot_dir: Path, env_file: Path, uv: str, log: Path, silent: str, modes: str) -> dict:
+def plist(bot_dir: Path, env_file: Path, uv: str, log: Path, silent: str | None, modes: str | None) -> dict:
+    pinned = {k: v for k, v in (("SPELL_SILENT", silent), ("SPELL_MODES", modes)) if v is not None}
+    export = f"export {' '.join(f'{k}={shlex.quote(v)}' for k, v in pinned.items())}; " if pinned else ""
     return {
         "Label": LABEL,
-        "ProgramArguments": ["/bin/sh", "-c", COMMAND.format(
-            env=shlex.quote(str(env_file)), uv=shlex.quote(uv), silent=shlex.quote(silent), modes=shlex.quote(modes))],
+        "ProgramArguments": ["/bin/sh", "-c", COMMAND.format(env=shlex.quote(str(env_file)), uv=shlex.quote(uv), pinned=export)],
         "WorkingDirectory": str(bot_dir),
-        "EnvironmentVariables": {
-            "SPELL_SILENT": silent,
-            "SPELL_MODES": modes,
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-        },
+        "EnvironmentVariables": {**pinned, "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": THROTTLE,
@@ -70,14 +69,18 @@ def uninstall(agents_dir: Path, run=subprocess.run) -> None:
     (agents_dir / f"{LABEL}.plist").unlink(missing_ok=True)
 
 
-def main() -> None:
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
-    bot_dir = Path(__file__).resolve().parent
-    ap.add_argument("--env-file", type=Path, default=bot_dir / ".env")
-    ap.add_argument("--silent", default="1")
-    ap.add_argument("--modes", default="spelling,spacing")
+    ap.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parent / ".env")
+    ap.add_argument("--silent", help="고정할 SPELL_SILENT(1 이면 기록만). 없으면 앱 메뉴를 따름")
+    ap.add_argument("--modes", help="고정할 SPELL_MODES(예: spelling,spacing). 없으면 앱 메뉴를 따름")
     ap.add_argument("--uninstall", action="store_true")
-    a = ap.parse_args()
+    return ap
+
+
+def main() -> None:
+    bot_dir = Path(__file__).resolve().parent
+    a = parser().parse_args()
     if a.uninstall:
         uninstall(AGENTS)
         print(f"해제함: {LABEL}")

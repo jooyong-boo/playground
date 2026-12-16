@@ -123,14 +123,31 @@ impl Uia {
                 before.or_else(|| doc.FindText(&needle, false, false).ok())
             })()
         };
-        let Some(range) = found else { return false };
+        let (Some(range), Some(before)) = (found, self.focused_text()) else { return false };
         if unsafe { range.Select() }.is_err() {
             return false; // 선택을 못 하면 엉뚱한 자리에 칠 수 있어 그만둔다
         }
         type_text(fixed);
-        true
+        std::thread::sleep(SETTLE);
+        // 칸 글이 실제로 틀린 말 하나만 고친 말로 바뀌었을 때만 적용으로 친다
+        self.focused_text().is_some_and(|after| crate::hint::replaced_one(&before, &after, wrong, fixed))
+    }
+
+    /// 포커스 칸의 글 전체(TextPattern). 비밀번호 칸이거나 못 읽으면 None.
+    fn focused_text(&self) -> Option<String> {
+        unsafe {
+            let el = self.0.GetFocusedElement().ok()?;
+            if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
+                return None;
+            }
+            let text = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?.DocumentRange().ok()?.GetText(-1).ok()?;
+            Some(String::from_utf16_lossy(&text))
+        }
     }
 }
+
+/// 키 입력을 친 뒤 앱이 글을 반영할 때까지 기다리는 시간
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// 선택한 자리에 글자를 유니코드 키 입력으로 친다(포커스 칸으로 간다).
 fn type_text(text: &str) {

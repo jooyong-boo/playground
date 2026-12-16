@@ -18,6 +18,7 @@ pub enum Command {
     Toggle,
     Spelling,
     Spacing,
+    SlackReply,
     Study,
     Folder,
     Quit,
@@ -103,13 +104,14 @@ pub fn flip(m: crate::modes::Modes, spelling: bool) -> crate::modes::Modes {
     }
 }
 
-pub fn menu_items(on: bool, modes: crate::modes::Modes, score: Option<i64>, s: &Status) -> Vec<(String, Option<Command>)> {
+pub fn menu_items(on: bool, modes: crate::modes::Modes, slack_reply: bool, score: Option<i64>, s: &Status) -> Vec<(String, Option<Command>)> {
     let label = |name: &str, on: bool| format!("{name} 지적 {}", if on { "끄기" } else { "켜기" });
     vec![
         (status_text(s), None),
         ((if on { "감시 끄기" } else { "감시 켜기" }).into(), Some(Command::Toggle)),
         (label("맞춤법", modes.spelling), Some(Command::Spelling)),
         (label("띄어쓰기", modes.spacing), Some(Command::Spacing)),
+        ((if slack_reply { "슬랙 답글 끄기" } else { "슬랙 답글 켜기" }).into(), Some(Command::SlackReply)),
         (score_text(score), None),
         ("공부 노트 열기".into(), Some(Command::Study)),
         ("기록 폴더 열기".into(), Some(Command::Folder)),

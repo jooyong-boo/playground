@@ -93,6 +93,9 @@ set -a; source .env; set +a                         # SLACK_BOT_TOKEN·SLACK_APP
 ```
 
 경로가 다르면 `SPELL_CORE`(실행 파일)·`SPELL_MODELS`(et5·kiwi 가 든 폴더)·`SPELL_HISTORY`(기록 파일)로 지정한다.
+**답글 켜고 끄기**: 기본은 답글 없이 기록만 한다. spell-alarm 앱 메뉴의 "슬랙 답글 켜기" 를 누르면(`~/Library/Application Support/spell-alarm/slack-reply.txt` 가 `on`) 다음 메시지부터 방에 답글을 단다. 맞춤법·띄어쓰기 지적도 앱 메뉴 설정(`modes.txt`)을 따른다. `SPELL_SILENT`(1 이면 기록만)·`SPELL_MODES` 를 주면 메뉴 대신 그 값으로 고정한다.
+
+**로그인하면 자동 실행(LaunchAgent)**: `.env` 를 `~/Documents` 같은 macOS 보호 폴더 밖(예: `~/.config/spell-alarm/slack-bot.env`)에 두고 `python3 install_launchd.py --env-file <그 경로>` 로 등록한다(`--uninstall` 로 해제). `--silent`·`--modes` 를 주지 않으면 앱 메뉴를 따른다. 예전 버전으로 등록했다면 `SPELL_SILENT=1` 이 박혀 있으니 한 번 다시 등록한다.
 `SPELL_MODES=spelling` 이면 맞춤법 지적만, `SPELL_MODES=spacing` 이면 띄어쓰기 지적만 단다(기본 둘 다). 엔진(`spell-core`)이 `--modes` 를 아는 빌드(feat/spell-modes 이후)여야 한다.
 붙여 써도 되는 보조 용언 띄어쓰기(`해보세요→해 보세요`)는 늘 뺀다. `TYPESAFE_API_KEY` 가 있으면 남은 지적을 Jev 에 묻고 확률이 `JEV_MIN`(기본 0.7) 미만이면 뺀다. 키가 없거나 Jev 가 실패하면 엔진 결과대로 단다. Jev 에는 엔진이 지적한 메시지 글만 가고, 지적이 없는 메시지는 보내지 않는다.
 

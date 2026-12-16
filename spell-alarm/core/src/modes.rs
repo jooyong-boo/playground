@@ -2,6 +2,17 @@
 use std::path::Path;
 
 pub const FILE: &str = "modes.txt";
+/// 슬랙 봇이 방에 답글을 달지("on"), 기록만 할지("off"·없음). 봇(local_bot.py)이 메시지마다 읽는다
+pub const SLACK_REPLY_FILE: &str = "slack-reply.txt";
+
+pub fn slack_reply(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(SLACK_REPLY_FILE)).is_ok_and(|s| s.trim() == "on")
+}
+
+pub fn save_slack_reply(dir: &Path, on: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(SLACK_REPLY_FILE), if on { "on\n" } else { "off\n" })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Modes {

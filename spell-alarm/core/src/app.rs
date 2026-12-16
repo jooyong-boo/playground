@@ -20,6 +20,7 @@ struct Shell {
     data: PathBuf,
     state: State,
     modes: crate::modes::Modes,
+    slack_reply: bool,
 }
 
 impl Shell {
@@ -33,7 +34,7 @@ impl Shell {
         let score = study::score(&self.data, &today);
         let s = &self.state;
         let warn = matches!(s.status, Status::NeedPermission | Status::ApplyFailed | Status::Error(_));
-        self.ui.set_menu(&tray::menu_items(s.on, self.modes, score, &s.status), warn);
+        self.ui.set_menu(&tray::menu_items(s.on, self.modes, self.slack_reply, score, &s.status), warn);
     }
 
     fn open(&mut self, path: &Path) {
@@ -57,6 +58,14 @@ impl Shell {
             Action::Menu(c @ (Command::Spelling | Command::Spacing)) => {
                 self.modes = tray::flip(self.modes, c == Command::Spelling);
                 if self.modes.save(&self.data).is_err() {
+                    self.state = self.state.saved(false);
+                }
+                self.refresh();
+                None
+            }
+            Action::Menu(Command::SlackReply) => {
+                self.slack_reply = !self.slack_reply;
+                if crate::modes::save_slack_reply(&self.data, self.slack_reply).is_err() {
                     self.state = self.state.saved(false);
                 }
                 self.refresh();
@@ -120,7 +129,8 @@ pub fn run() -> Res<()> {
     let ui = Overlay::new()?;
     let data = history::data_dir().ok_or("홈 폴더를 알 수 없음")?;
     let modes = crate::modes::Modes::load(&data);
-    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false }, modes };
+    let slack_reply = crate::modes::slack_reply(&data);
+    let mut shell = Shell { ui, data, state: State { on: true, status: Status::Loading, started: false }, modes, slack_reply };
     shell.refresh();
     let result = match start(&mut shell) {
         Ok(Some(engine)) => watch(&mut shell, engine),

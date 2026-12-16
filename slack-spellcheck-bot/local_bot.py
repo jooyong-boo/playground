@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SPELL_CORE = ROOT / "spell-alarm" / "core" / "target" / "release" / "spell-core"
 DATA_DIR = Path.home() / "Library" / "Application Support" / "spell-alarm"
 DEFAULT_MODELS = DATA_DIR / "models"
+REPLY_FILE = DATA_DIR / "slack-reply.txt"  # spell-alarm 앱 메뉴의 슬랙 답글 켜기(on)·끄기(off)
 MODES_FILE = DATA_DIR / "modes.txt"  # spell-alarm 앱 메뉴의 맞춤법·띄어쓰기 지적 설정(켠 것만, 예: "spelling")
 DEFAULT_HISTORY = DATA_DIR / "slack-history.tsv"  # spell-alarm 의 history.tsv 와 같은 형식, 파일만 따로(앱과 동시에 고쳐 쓰지 않게)
 MIN_CHARS = 2  # 공백 제외 이보다 짧으면 판정하지 않는다(bot.py 는 5). `외않됀데` 같은 짧은 오타도 잡으려고
@@ -193,9 +194,14 @@ def drop_reason(sentence: str, wrong: str, fixed: str) -> str:
     return ""
 
 
-def is_silent(env) -> bool:
-    """SPELL_SILENT=1 이면 답글 없이 기록만."""
-    return env.get("SPELL_SILENT") == "1"
+def is_silent(env, reply_file: Path = REPLY_FILE) -> bool:
+    """답글 없이 기록만 할지. SPELL_SILENT 가 있으면 그것(1 이면 기록만), 없으면 앱 메뉴 파일이 on 일 때만 답글."""
+    if "SPELL_SILENT" in env:
+        return env["SPELL_SILENT"] == "1"
+    try:
+        return reply_file.read_text(encoding="utf-8").strip() != "on"
+    except (OSError, ValueError):  # 없거나 깨진 파일은 기록만
+        return True
 
 
 def wanted(fix: tuple[str, str], modes: set[str]) -> bool:
@@ -366,9 +372,8 @@ def main() -> None:
         raise SystemExit(f"모델 폴더가 없음: {models} (spell-alarm 앱을 한 번 실행해 내려받거나 SPELL_MODELS 지정)")
     history = Path(os.environ.get("SPELL_HISTORY", DEFAULT_HISTORY))
     engine = Engine(engine_cmd(spell_core, models, os.environ))
-    silent = is_silent(os.environ)
-    if silent:
-        log.info("SPELL_SILENT=1: 답글 없이 기록만 남긴다")
+    if "SPELL_SILENT" in os.environ:
+        log.info("SPELL_SILENT=%s 로 고정: 앱 메뉴의 슬랙 답글 설정은 따르지 않는다", os.environ["SPELL_SILENT"])
     gate = make_gate(os.environ)  # 지적한 메시지만 Jev 에 보내 맞는지 확인(TYPESAFE_API_KEY 없으면 끔)
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
@@ -376,7 +381,7 @@ def main() -> None:
 
     @app.event("message")
     def on_message(event, client):
-        handle_message(event, client, engine, history, gate, silent)
+        handle_message(event, client, engine, history, gate, is_silent(os.environ))  # 메뉴를 바꾸면 다음 메시지부터
 
     @app.event("reaction_added")
     def on_reaction(event, client):

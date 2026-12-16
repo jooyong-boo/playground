@@ -352,6 +352,16 @@ fn apply_cmd() -> Res<()> {
     Ok(())
 }
 
+/// 표준입력 줄 "바랄 글\t칸의 지금 글"(줄바꿈은 \\n) → 적용이 실제로 됐으면 1, 아니면 0. 확인용.
+fn apply_check_cmd() -> Res<()> {
+    for line in std::io::stdin().lock().lines() {
+        let line = line?.replace("\\n", "\n");
+        let (expected, now) = line.split_once('\t').ok_or("입력 줄 형식이 틀림 (바랄 글\t지금 글)")?;
+        println!("{}", u8::from(hint::applied(expected, now)));
+    }
+    Ok(())
+}
+
 /// place <어절 x,y,w,h|-> <칸 x,y,w,h|-> <화면 x,y,w,h> <말풍선 폭> <높이> → "bubble x y" 또는 "border"
 fn place_cmd(args: &[String]) -> Res<()> {
     let [_, _, word, field, screen, bw, bh] = args else { return Err("사용법: place <어절> <칸> <화면> <폭> <높이>".into()) };
@@ -423,6 +433,7 @@ fn menu_cmd(args: &[String]) -> Res<()> {
     let mut state = tray::State { on, status, started };
     let data = Path::new(&args[2]);
     let mut modes = modes::Modes::load(data);
+    let mut slack_reply = modes::slack_reply(data);
     for event in arg(args, "--events").unwrap_or_default().split(',').filter(|e| !e.is_empty()) {
         state = match event {
             "toggle" => state.toggle(),
@@ -435,11 +446,16 @@ fn menu_cmd(args: &[String]) -> Res<()> {
                 modes.save(data)?;
                 state
             }
+            "slack-reply" => {
+                slack_reply = !slack_reply;
+                modes::save_slack_reply(data, slack_reply)?;
+                state
+            }
             _ => return Err(format!("알 수 없는 사건: {event}").into()),
         };
     }
     let score = study::score(data, &args[3]);
-    tray::menu_items(state.on, modes, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
+    tray::menu_items(state.on, modes, slack_reply, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
     Ok(())
 }
 
@@ -488,6 +504,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("apply") => apply_cmd(),
+        Some("apply-check") => apply_check_cmd(),
         Some("history") if args.len() == 6 && args[2] == "react" => history::react(Path::new(&args[3]), &args[4], &args[5]).map_err(Into::into),
         Some("history-eval") => history_eval(&args),
         Some("score") if args.len() == 4 => {

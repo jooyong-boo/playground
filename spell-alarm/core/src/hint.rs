@@ -117,6 +117,30 @@ pub fn apply_fix(text: &str, cursor: usize, wrong: &str, fixed: &str) -> Option<
     Some((start, needle.len(), String::from_utf16_lossy(&out)))
 }
 
+/// [적용] 뒤 칸 글이 바랄 글과 같은가. 앱이 공백을 nbsp 로 바꾸거나 끝에 줄바꿈을 붙이는 것은 같은 글로 본다.
+pub fn applied(expected: &str, now: &str) -> bool {
+    let norm = |s: &str| s.replace('\u{a0}', " ").trim_end().to_string();
+    norm(expected) == norm(now)
+}
+
+/// [적용] 뒤 글이 이전 글에서 틀린 말 하나만 고친 말로 바뀐 것인가(어느 자리를 고쳤는지 모를 때, Windows).
+pub fn replaced_one(before: &str, after: &str, wrong: &str, fixed: &str) -> bool {
+    !wrong.is_empty() && before.match_indices(wrong).any(|(i, _)| applied(&format!("{}{fixed}{}", &before[..i], &before[i + wrong.len()..]), after))
+}
+
+#[cfg(test)]
+mod applied_tests {
+    use super::*;
+
+    #[test]
+    fn replaced_one_needs_the_real_change() {
+        assert!(replaced_one("됬다고 했고 됬다", "됬다고 했고 됐다", "됬다", "됐다"));
+        assert!(replaced_one("됬다고 했어", "됐다고\u{a0}했어\n", "됬다고", "됐다고"));
+        assert!(!replaced_one("됬다고 했어", "됬다고 했어", "됬다고", "됐다고")); // 그대로
+        assert!(!replaced_one("됬다고 했어", "됬다고 했어됐다고", "됬다고", "됐다고")); // 엉뚱한 자리에 침
+    }
+}
+
 /// 말풍선 줄: (글, 그 줄의 [적용] 이 고칠 항목 번호). 최대 3개 + `외 N개`.
 pub fn bubble_lines(items: &[(String, String)]) -> Vec<(String, Option<usize>)> {
     if items.is_empty() {

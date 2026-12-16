@@ -245,7 +245,8 @@ pub fn locate(pid: i32, needle: &str) -> (Option<crate::hint::Rect>, Option<crat
 const HID_EVENT_TAP: u32 = 0;
 /// 한 번의 키 이벤트에 실을 수 있는 글자 수(UTF-16)
 const TYPE_CHUNK: usize = 20;
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
+/// 바꾼 뒤 앱이 글을 반영(또는 되돌림)할 때까지 기다리는 시간
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 
 fn set_attr(el: CFRef, name: &str, value: CFRef) -> bool {
     unsafe { AXUIElementSetAttributeValue(el, cfstr(name).0, value) == 0 }
@@ -269,8 +270,8 @@ fn type_text(text: &str) {
 }
 
 /// [적용]: 맨 앞 앱 입력 칸에서 커서 앞쪽 가장 가까운 wrong 을 fixed 로 바꾼다.
-/// 틀린 어절을 선택한 뒤 AXSelectedText 로 바꾸고, 앱이 받아들이지 않으면 선택한 자리에 키 입력으로 친다.
-/// 글은 바꿀 때만 쓰고 어디에도 남기지 않는다.
+/// 틀린 어절을 선택한 뒤 AXSelectedText 로 바꾸고, 앱이 받아들이지 않으면 다시 선택해 키 입력으로 친다.
+/// 어느 쪽이든 칸 글이 실제로 바랄 글이 됐을 때만 true. 글은 바꿀 때만 쓰고 어디에도 남기지 않는다.
 pub fn apply_fix(pid: i32, wrong: &str, fixed: &str) -> bool {
     let Ok((_, value)) = read_focused(pid) else { return false };
     let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
@@ -280,21 +281,28 @@ pub fn apply_fix(pid: i32, wrong: &str, fixed: &str) -> bool {
     }
     let cursor = ax_value::<CfRange>(&attr(el.0, "AXSelectedTextRange"), AX_VALUE_CFRANGE)
         .map_or(usize::MAX, |r| (r.location + r.length) as usize);
-    let Some((start, len, _)) = crate::hint::apply_fix(&value, cursor, wrong, fixed) else { return false };
+    let Some((start, len, expected)) = crate::hint::apply_fix(&value, cursor, wrong, fixed) else { return false };
     let range = CfRange { location: start as isize, length: len as isize };
     let range = Owned(unsafe { AXValueCreate(AX_VALUE_CFRANGE, (&raw const range).cast()) });
-    if !set_attr(el.0, "AXSelectedTextRange", range.0) {
+    let select = || set_attr(el.0, "AXSelectedTextRange", range.0);
+    let now = || {
+        std::thread::sleep(SETTLE);
+        read_focused(pid).ok().map(|(_, now)| now)
+    };
+    if !select() {
         return false; // 선택을 못 하면 엉뚱한 자리에 칠 수 있어 그만둔다
     }
     if set_attr(el.0, "AXSelectedText", cfstr(fixed).0) {
-        std::thread::sleep(SETTLE);
-        match read_focused(pid) {
-            Ok((_, now)) if now != value => return true,
-            Ok(_) => {}               // 받아들인 척만 함 → 키 입력으로
-            Err(_) => return false, // 다시 못 읽으면(포커스가 비밀번호 칸으로 옮겨 감 등) 치지 않는다
+        match now() {
+            Some(now) if crate::hint::applied(&expected, &now) => return true,
+            Some(now) if now == value => {} // 받아들인 척만 했거나 앱이 되돌림 → 키 입력으로
+            _ => return false,              // 다르게 바뀌었거나 다시 못 읽음: 또 치면 글이 겹칠 수 있다
+        }
+        if !select() {
+            return false;
         }
     }
     type_text(fixed);
-    true
+    now().is_some_and(|now| crate::hint::applied(&expected, &now))
 }
 
