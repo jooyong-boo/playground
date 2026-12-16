@@ -41,6 +41,14 @@ def plist(bot_dir: Path, env_file: Path, uv: str, log: Path, silent: str, modes:
     }
 
 
+PROTECTED = ("Documents", "Desktop", "Downloads")  # macOS 가 막는 폴더: LaunchAgent 의 sh 는 여기 파일을 못 읽는다
+
+
+def protected(path: Path) -> bool:
+    """홈의 문서·데스크탑·다운로드 아래에 있나."""
+    return any(path.resolve().is_relative_to(Path.home() / d) for d in PROTECTED)
+
+
 def _domain() -> str:
     return f"gui/{os.getuid()}"
 
@@ -76,6 +84,9 @@ def main() -> None:
         return
     if not a.env_file.is_file():
         raise SystemExit(f".env 가 없음: {a.env_file} (--env-file 로 지정)")
+    for p in (a.env_file, bot_dir):
+        if protected(p):
+            raise SystemExit(f"macOS 보호 폴더라 LaunchAgent 가 읽지 못함: {p} (예: ~/.config/spell-alarm/ 로 옮긴 뒤 다시 설치)")
     uv = shutil.which("uv") or "/opt/homebrew/bin/uv"
     LOG.parent.mkdir(parents=True, exist_ok=True)
     install(plist(bot_dir, a.env_file.resolve(), uv, LOG, a.silent, a.modes), AGENTS)

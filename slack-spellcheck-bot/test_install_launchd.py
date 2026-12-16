@@ -62,3 +62,10 @@ def test_uninstall_removes(tmp_path):
     il.uninstall(tmp_path, run)
     assert run.calls[-1][1] == "bootout"
     assert not list(tmp_path.glob("*.plist"))
+
+
+def test_protected_folders():
+    """문서·데스크탑·다운로드 아래 경로는 LaunchAgent 가 못 읽으니 설치 전에 막는다."""
+    home = Path.home()
+    assert il.protected(home / "Documents" / "x" / ".env")
+    assert not il.protected(home / ".config" / "spell-alarm" / "slack-bot.env")
