@@ -1,0 +1,17 @@
+[
+  {
+    "name": "songys/Chatbot_data",
+    "url": "https://raw.githubusercontent.com/songys/Chatbot_data/master/ChatbotData.csv",
+    "license": "MIT",
+    "format": "csv",
+    "fields": ["Q", "A"]
+  },
+  {
+    "name": "OpenLab-NLP/tiny-multiturn-chat-ko",
+    "url": "https://huggingface.co/datasets/OpenLab-NLP/tiny-multiturn-chat-ko/resolve/main/dataset_shuffled.jsonl",
+    "license": "apache-2.0",
+    "format": "jsonl",
+    "fields": ["context", "prompt", "answer"],
+    "max_rows": 40000
+  }
+]

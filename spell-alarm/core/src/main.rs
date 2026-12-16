@@ -5,6 +5,7 @@
 //!   secure <역할> <서브롤> <0|1>       읽지 않을 입력 칸이면 1
 //!   kiwi <폴더> / correct <폴더>       엔진 하나씩 (비교용)
 //!   probe                             1초마다 맨 앞 앱 입력 칸을 읽어 길이·앞 20자 출력 (확인용만)
+//!   rewrite                           줄 "전\t후" 마다 바꿔 쓰기(1)·교정(0)
 //!   judge --et5 <폴더> --kiwi <폴더>   줄마다 "판정(0|1)\t밀리초", 끝에 "rss_mb\t값"
 //!   watch --stdin --et5 <폴더> --kiwi <폴더>   가짜 입력 칸으로 감시 규칙 확인 (tests/test_watch.py)
 //!   fetch --manifest <파일> --dir <폴더>       모델 내려받기 확인
@@ -19,12 +20,14 @@ mod fetch;
 mod hint;
 mod history;
 mod kiwi;
+mod modes;
 #[cfg(target_os = "macos")]
 mod overlay_mac;
 #[cfg(windows)]
 mod overlay_win;
 #[cfg(target_os = "macos")]
 mod permission;
+mod rewrite;
 mod prefilter;
 mod study;
 mod tray;
@@ -74,11 +77,12 @@ fn max_rss_mb() -> f64 {
 struct Checker {
     kiwi: kiwi::Kiwi,
     et5: et5::Et5,
+    modes: modes::Modes,
 }
 
 impl Checker {
     fn load(et5_dir: &str, kiwi_dir: &str) -> Res<Self> {
-        let mut checker = Self { kiwi: kiwi::Kiwi::load(kiwi_dir)?, et5: et5::Et5::load(et5_dir)? };
+        let mut checker = Self { kiwi: kiwi::Kiwi::load(kiwi_dir)?, et5: et5::Et5::load(et5_dir)?, modes: modes::Modes::default() };
         checker.check(WARMUP)?;
         Ok(checker)
     }
@@ -86,15 +90,30 @@ impl Checker {
     fn from_args(args: &[String]) -> Res<Self> {
         let et5_dir = arg(args, "--et5").ok_or("--et5 폴더가 필요함")?;
         let kiwi_dir = arg(args, "--kiwi").ok_or("--kiwi 폴더가 필요함")?;
-        Self::load(&et5_dir, &kiwi_dir)
+        let mut checker = Self::load(&et5_dir, &kiwi_dir)?;
+        checker.modes = arg(args, "--modes").map_or_else(modes::Modes::default, |m| modes::Modes::parse(&m));
+        Ok(checker)
     }
 
     fn check(&mut self, raw: &str) -> Res<bool> {
+        if !self.modes.all() {
+            return Ok(self.review(raw)?.is_some()); // 꺼진 종류가 있으면 지적 단위로 가른다
+        }
         let text = prefilter::prefilter(raw);
         if text.is_empty() {
             return Ok(false);
         }
-        Ok(self.kiwi.has_typo(&text)? || prefilter::normalize(&text) != prefilter::normalize(&self.et5.correct(&text)?))
+        Ok(self.kiwi.has_typo(&text)? || self.et5_fixes(&text)?.is_some())
+    }
+
+    /// et5 가 고친 (틀린 말, 고친 말). 그대로거나, 다른 말로 바꿔 썼거나(rewrite), 의심스러운 고침만 남으면 None
+    fn et5_fixes(&mut self, text: &str) -> Res<Option<Vec<(String, String)>>> {
+        let fixed = self.et5.correct(text)?;
+        if prefilter::normalize(text) == prefilter::normalize(&fixed) || rewrite::is_rewrite(text, &fixed) {
+            return Ok(None);
+        }
+        let items: Vec<_> = hint::changed(hint::word_diff(text, &fixed)).into_iter().filter(|(w, f)| !rewrite::doubtful(w, f)).collect();
+        Ok((!items.is_empty()).then_some(items))
     }
 
     /// 오류면 Some(틀린 말 → 고친 말 목록), 아니면 None. et5 가 고친 어절을 먼저, 없으면 Kiwi 가 고친 형태.
@@ -103,9 +122,8 @@ impl Checker {
         if text.is_empty() || prefilter::has_composing(&text) {
             return Ok(None); // 조합 중 낱자가 섞인 글은 판정하지 않는다
         }
-        let fixed = self.et5.correct(&text)?;
-        let items = if prefilter::normalize(&text) != prefilter::normalize(&fixed) {
-            hint::word_diff(&text, &fixed)
+        let items = if let Some(items) = self.et5_fixes(&text)? {
+            items
         } else {
             let typos = self.kiwi.typos(&text)?;
             if typos.is_empty() {
@@ -113,7 +131,7 @@ impl Checker {
             }
             hint::kiwi_fixes(&text, &typos)
         };
-        let items = hint::changed(items);
+        let items = self.modes.keep(hint::changed(items));
         Ok((!items.is_empty()).then_some(items))
     }
 
@@ -309,6 +327,16 @@ fn suggest_cmd(args: &[String]) -> Res<()> {
     Ok(())
 }
 
+/// 표준입력 줄 "고치기 전\t고친 뒤" → 바꿔 쓰기면 1, 교정이면 0. 확인용 (tests/test_rewrite_filter.py).
+fn rewrite_cmd() -> Res<()> {
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let (before, after) = line.split_once('\t').ok_or("입력 줄 형식이 틀림 (고치기 전\t고친 뒤)")?;
+        println!("{}", u8::from(rewrite::is_rewrite(before, after)));
+    }
+    Ok(())
+}
+
 /// 표준입력 줄 "커서\t글\t틀린 말\t고친 말" → "시작\t길이\t바꾼 글" 또는 "-". 확인용.
 fn apply_cmd() -> Res<()> {
     for line in std::io::stdin().lock().lines() {
@@ -393,6 +421,8 @@ fn menu_cmd(args: &[String]) -> Res<()> {
     let before = matches!(status, tray::Status::Loading | tray::Status::Downloading { .. } | tray::Status::NeedPermission);
     let started = !before && !args.iter().any(|a| a == "--start-failed");
     let mut state = tray::State { on, status, started };
+    let data = Path::new(&args[2]);
+    let mut modes = modes::Modes::load(data);
     for event in arg(args, "--events").unwrap_or_default().split(',').filter(|e| !e.is_empty()) {
         state = match event {
             "toggle" => state.toggle(),
@@ -400,11 +430,16 @@ fn menu_cmd(args: &[String]) -> Res<()> {
             "judged" => state.judged(),
             "save-fail" => state.saved(false),
             "save-ok" => state.saved(true),
+            "spelling" | "spacing" => {
+                modes = tray::flip(modes, event == "spelling");
+                modes.save(data)?;
+                state
+            }
             _ => return Err(format!("알 수 없는 사건: {event}").into()),
         };
     }
-    let score = study::score(Path::new(&args[2]), &args[3]);
-    tray::menu_items(state.on, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
+    let score = study::score(data, &args[3]);
+    tray::menu_items(state.on, modes, score, &state.status).iter().for_each(|(t, _)| println!("{t}"));
     Ok(())
 }
 
@@ -434,6 +469,13 @@ fn main() -> ExitCode {
         Some("watch") if args.iter().any(|a| a == "--stdin") => watch_stdin(&args),
         Some("fetch") => fetch_cmd(&args),
         Some("suggest") => suggest_cmd(&args),
+        Some("rewrite") => rewrite_cmd(),
+        Some("kind") => std::io::stdin().lock().lines().try_for_each(|l| {
+            let l = l?;
+            let (w, f) = l.split_once('\t').ok_or("입력 줄 형식이 틀림 (틀린 말\t고친 말)")?;
+            println!("{}", if modes::is_spacing(w, f) { "spacing" } else { "spelling" });
+            Ok(())
+        }),
         Some("place") => place_cmd(&args),
         Some("bubble") => {
             let items: Vec<(String, String)> = std::io::stdin()

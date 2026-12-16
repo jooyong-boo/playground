@@ -16,6 +16,8 @@ pub enum Status {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     Toggle,
+    Spelling,
+    Spacing,
     Study,
     Folder,
     Quit,
@@ -92,10 +94,22 @@ pub fn score_text(score: Option<i64>) -> String {
 }
 
 /// (글, 누르면 할 일). 첫 줄은 상태 글.
-pub fn menu_items(on: bool, score: Option<i64>, s: &Status) -> Vec<(String, Option<Command>)> {
+/// 맞춤법(spelling=true) 또는 띄어쓰기 지적 하나를 켜고 끈다
+pub fn flip(m: crate::modes::Modes, spelling: bool) -> crate::modes::Modes {
+    if spelling {
+        crate::modes::Modes { spelling: !m.spelling, ..m }
+    } else {
+        crate::modes::Modes { spacing: !m.spacing, ..m }
+    }
+}
+
+pub fn menu_items(on: bool, modes: crate::modes::Modes, score: Option<i64>, s: &Status) -> Vec<(String, Option<Command>)> {
+    let label = |name: &str, on: bool| format!("{name} 지적 {}", if on { "끄기" } else { "켜기" });
     vec![
         (status_text(s), None),
         ((if on { "감시 끄기" } else { "감시 켜기" }).into(), Some(Command::Toggle)),
+        (label("맞춤법", modes.spelling), Some(Command::Spelling)),
+        (label("띄어쓰기", modes.spacing), Some(Command::Spacing)),
         (score_text(score), None),
         ("공부 노트 열기".into(), Some(Command::Study)),
         ("기록 폴더 열기".into(), Some(Command::Folder)),

@@ -12,6 +12,7 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 from bench.prefilter import prefilter
+from train.rewrite import is_rewrite
 
 DICT_PATH = Path.home() / ".cache/spell-alarm/dict/ko"
 MODEL_GLOB = str(Path.home() / ".cache/huggingface/hub/models--hueyjeong--et5-typos-corrector-onnx-q8/snapshots/*")
@@ -67,8 +68,8 @@ def hunspell_check(text: str) -> bool:
 class Et5:
     """et5 교정 모델. 인코더 1회 + 디코더 그리디 반복 (원본 카드는 빔 5, 속도 때문에 그리디)."""
 
-    def __init__(self):
-        root = glob(MODEL_GLOB)[0]
+    def __init__(self, root: str | None = None):
+        root = root or glob(MODEL_GLOB)[0]
         self.tokenizer = Tokenizer.from_file(f"{root}/tokenizer.json")
         self.encoder = ort.InferenceSession(f"{root}/onnx/encoder_model_quantized.onnx")
         # ponytail: 과거 키·값 캐시 없는 디코더라 토큰마다 전체를 다시 계산. 느리면 decoder_with_past 로 바꾼다
@@ -119,13 +120,14 @@ def normalize(text: str) -> str:
     return " ".join(no_punct.split())
 
 
-def et5_check(text: str, correct=None) -> bool:
-    """거른 글을 교정해 보고, 문장부호를 뺀 결과가 다르면 오류."""
+def et5_check(text: str, correct=None, drop_rewrites: bool = True) -> bool:
+    """거른 글을 교정해 보고, 문장부호를 뺀 결과가 다르면 오류. 다른 말로 바꿔 쓴 교정은 버린다(spell-core 와 같다).
+    b855d89 부터 기본으로 거름망을 거치므로 bench/run*.py 의 et5 행은 그 전 RESULT*.md 와 숫자가 다를 수 있다."""
     text = prefilter(text)
     if not text:
         return False
-    fix = correct or _et5().correct
-    return normalize(text) != normalize(fix(text))
+    fixed = (correct or _et5().correct)(text)
+    return normalize(text) != normalize(fixed) and not (drop_rewrites and is_rewrite(text, fixed))
 
 
 KIWI_TYPOS = "basic"  # 기본 오타 후보표만 쓴다 (시험 세트 맞춤 방지, .harness/tasks/spell-alarm-ai-eval2.md)
