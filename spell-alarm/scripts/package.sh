@@ -1,6 +1,6 @@
 #!/bin/sh
 # OS 별 배포 zip(모델 없음)을 dist/ 에 만든다. macOS(arm64)에서 실행하고, Windows 는 cargo xwin 으로 교차 빌드한다.
-# 모델은 처음 실행할 때 내려받는다(core/models.tsv). 서명·공증은 아직 하지 않는다.
+# 모델은 처음 실행할 때 내려받는다(core/models.tsv). macOS 는 자체 서명 인증서(scripts/make-cert.sh)가 있으면 그것으로, 없으면 임시 서명. 공증은 하지 않는다.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIST="$ROOT/dist"
@@ -64,10 +64,11 @@ cat > "$APP/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-# 개발용 절대 경로 rpath 를 빼고 @executable_path 만 남긴다. 고치면 서명이 깨지므로 임시 서명을 다시 한다
+# 개발용 절대 경로 rpath 를 빼고 @executable_path 만 남긴다. 고치면 서명이 깨지므로 다시 서명한다
 install_name_tool -delete_rpath "$ROOT/core/../vendor/kiwi/mac_arm64/lib" "$APP/MacOS/spell-alarm"
-codesign -s - -f "$APP/MacOS/libkiwi.0.dylib" 2>/dev/null
-codesign -s - -f "$STAGE/spell-alarm/spell-alarm.app" 2>/dev/null
+SIGN_ID=$(sh "$ROOT/scripts/sign-identity.sh")  # 자체 서명 인증서가 있으면 다시 빌드해도 손쉬운 사용 권한이 유지된다
+codesign -s "$SIGN_ID" -f "$APP/MacOS/libkiwi.0.dylib"
+codesign -s "$SIGN_ID" -f "$STAGE/spell-alarm/spell-alarm.app"
 readme > "$STAGE/spell-alarm/README.txt"
 pack spell-alarm-macos-arm64.zip
 
