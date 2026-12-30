@@ -629,3 +629,63 @@ test('[task:keep-translated-assist:T-07] 기기 모델을 여는 도중 보조�
   assert.equal(await page.evaluate(() => document.documentElement.dataset.cancelled), 'yes');
   assert.deepEqual(await calls(), []);
 });
+
+test('[task:keep-translated-assist:T-07] 버튼이 추가된 문단도 링크 앞 원문과 새 버튼을 함께 보존한다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => {
+    document.documentElement.dataset.translations = JSON.stringify({
+      'See guide.': '가이드 보기',
+      'See [guide].': '[가이드] 보기',
+    });
+    document.querySelector('p').innerHTML = 'See <a href="/guide">guide</a>.';
+  });
+  await page.waitForFunction(() => document.querySelector('p').textContent === '가이드 보기', null, {timeout:5200});
+  await page.evaluate(() => document.querySelector('p').insertAdjacentHTML('afterbegin', '<button>추가</button>'));
+  await toggle();
+  await popup.locator('#toggle:not(.on)').waitFor();
+  assert.equal(await page.locator('p').innerHTML(), '<button>추가</button>See <a href="/guide">guide</a>.');
+});
+
+test('[task:keep-translated-assist:T-04] 화면에 걸쳐 있는 긴 영역도 실제 글이 보일 때까지 기다린다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.querySelector('p').outerHTML =
+    '<div id="thread"><div style="height:3000px"></div>Below</div>');
+  await pause(3350);
+  assert.equal(await modelCount(), 0);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForFunction(() => document.querySelector('#thread').textContent === '한글 Below', null, {timeout:5000});
+});
+
+test('[task:keep-translated-assist:T-04] CSS로 숨긴 댓글과 잘린 답글은 펼치기 전까지 모델을 열지 않는다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => document.querySelector('p').outerHTML =
+    '<p style="visibility:hidden">Invisible</p><section style="height:0;overflow:hidden"><span style="display:contents">Collapsed</span></section>');
+  await pause(3350);
+  assert.equal(await modelCount(), 0);
+  await page.evaluate(() => {
+    document.querySelector('p').style.visibility = 'visible';
+    document.querySelector('section').style.height = 'auto';
+  });
+  await page.waitForFunction(() => document.querySelector('span').textContent === '한글 Collapsed' &&
+    document.querySelector('p').textContent === '한글 Invisible', null, {timeout:5000});
+});
+
+test('[task:keep-translated-assist:T-07] 링크와 뒤 문장 사이에 삽입된 버튼도 원문과 함께 보존한다', async () => {
+  await assist();
+  await nativeOn();
+  await page.evaluate(() => {
+    document.documentElement.dataset.translations = JSON.stringify({
+      'Read docs now.': '문서를 읽으세요.',
+      'Read [docs] now.': '[문서]를 읽으세요.',
+    });
+    document.querySelector('p').innerHTML = 'Read <a>docs</a> now.';
+  });
+  await page.waitForFunction(() => document.querySelector('p').textContent === '문서를 읽으세요.', null, {timeout:5200});
+  await page.evaluate(() => document.querySelector('p a').insertAdjacentHTML('afterend', '<button>열기</button>'));
+  await toggle();
+  await popup.locator('#toggle:not(.on)').waitFor();
+  assert.equal(await page.locator('p').innerHTML(), 'Read <a>docs</a><button>열기</button> now.');
+});

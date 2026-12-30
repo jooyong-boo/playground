@@ -150,7 +150,7 @@
   function watch(getModel, signal, assist, initial = []) {
     const waitingForClick = new Map();
     const currentParts = new WeakMap();
-    const boxless = new Set();
+    let frame;
     const pending = new Map();
     const cache = new Map();
     const originals = new WeakMap();
@@ -160,7 +160,7 @@
     let batch;
 
     function cancel(key) {
-      clearTimeout(pending.get(key));
+      clearTimeout(pending.get(key)?.timer);
       pending.delete(key);
       currentParts.delete(key);
       waitingForClick.delete(key);
@@ -232,10 +232,21 @@
       if (!layout) return;
       layouts.delete(root);
       const { before, after } = layout;
-      // Never overwrite new page content with a previous render.
-      if (after.every((node, i) => node === root.childNodes[i])) {
-        arrange(root, before.concat([...root.childNodes].slice(after.length)));
+      // Keep controls inserted by the page next to their preceding anchor.
+      // If the site replaced or reordered the translated nodes, leave it alone.
+      const nodes = [...before];
+      let matched = 0, insert = 0;
+      for (const node of root.childNodes) {
+        if (node === after[matched]) {
+          matched++;
+          if (matched === after.length) insert = nodes.length;
+          else if (nodes.includes(node)) insert = nodes.indexOf(node) + 1;
+        } else {
+          if (nodes.includes(node) || after.includes(node)) return;
+          nodes.splice(insert++, 0, node);
+        }
       }
+      if (matched === after.length) arrange(root, nodes);
     }
 
     function renderGroup(root, parts, { values, order }) {
@@ -281,12 +292,8 @@
         queued.set(key, { target, parts });
         return;
       }
-      pending.set(key, setTimeout(() => {
-        pending.delete(key);
-        if (!visible.has(target) || !valid(key, parts)) return;
-        queued.set(key, { target, parts });
-        drain();
-      }, 3000));
+      pending.set(key, { target, parts });
+      scheduleCheck();
     }
 
     function queueText(node) {
@@ -374,30 +381,66 @@
       }
     }
 
-    // display:contents has no box for IntersectionObserver. Only those
-    // elements need a text range check when the viewport moves.
-    function checkBoxless() {
-      for (const target of boxless) {
-        const range = document.createRange();
-        range.selectNodeContents(target);
-        const r = range.getBoundingClientRect();
-        const shown = r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
-        if (shown !== visible.has(target)) visibility(target, shown);
+    // IntersectionObserver filters containers. A text node can still be
+    // far below the fold inside a tall thread or clipped by a folded reply.
+    function textVisible(node) {
+      const parent = node.parentElement;
+      if (!parent || getComputedStyle(parent).visibility !== 'visible') return false;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      let left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+      let top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+      for (let el = parent; el; el = el.parentElement || el.getRootNode().host) {
+        if (left >= right || top >= bottom) return false;
+        const style = getComputedStyle(el);
+        if (style.display === 'contents' || style.overflow === 'visible') continue;
+        const box = el.getBoundingClientRect();
+        if (style.overflowX !== 'visible') {
+          left = Math.max(left, box.left);
+          right = Math.min(right, box.right);
+        }
+        if (style.overflowY !== 'visible') {
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
       }
-      drain();
+      return left < right && top < bottom;
+    }
+
+    function shown(parts) {
+      return parts.some(part => part && !part.token && /[a-z]/i.test(part.source) && textVisible(part.node));
+    }
+
+    function scheduleCheck() {
+      if (frame || !pending.size) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        for (const [key, item] of pending) {
+          if (!shown(item.parts)) {
+            clearTimeout(item.timer);
+            item.timer = null;
+          } else if (!item.timer) {
+            item.timer = setTimeout(() => {
+              item.timer = null;
+              if (!shown(item.parts)) return;
+              pending.delete(key);
+              if (!visible.has(item.target) || !valid(key, item.parts)) return;
+              queued.set(key, item);
+              drain();
+            }, 3000);
+          }
+        }
+      });
     }
 
     const viewport = new IntersectionObserver(entries => {
       for (const { target, isIntersecting, boundingClientRect } of entries) {
-        if (!boundingClientRect.width && getComputedStyle(target).display === 'contents') {
-          if (assist) boxless.add(target);
-          else visibility(target, true);
-        } else {
-          boxless.delete(target);
-          visibility(target, isIntersecting);
-        }
+        // display:contents never intersects. Its text is checked separately.
+        visibility(target, isIntersecting ||
+          (!boundingClientRect.width && getComputedStyle(target).display === 'contents'));
       }
-      checkBoxless();
+      drain();
     }, { rootMargin: assist ? '0px' : '180px' });
 
     const changes = new MutationObserver(handleChanges);
@@ -405,6 +448,7 @@
       if (signal.aborted) return;
       const dirty = new Set();
       for (const record of records) {
+        if (record.attributeName === 'class' || record.attributeName === 'style') continue;
         const root = block(record.target);
         if (record.type === 'characterData' && originals.get(record.target)?.value === record.target.data) continue;
         if (root && groups.has(root)) {
@@ -424,7 +468,7 @@
         }
       }
       dirty.forEach(scan);
-      if (boxless.size && records.some(r => r.attributeName === "hidden")) checkBoxless();
+      scheduleCheck();
       // Let the page finish rendering. Even a cache hit must yield to the
       // browser when a framework immediately writes the original back.
       if (queued.size && !batch) {
@@ -436,7 +480,6 @@
       if (node.nodeType === Node.TEXT_NODE) restore(node);
       else if (node.nodeType === Node.ELEMENT_NODE) {
         invalidate(node);
-        boxless.delete(node);
         viewport.unobserve(node);
         visible.delete(node);
       }
@@ -445,7 +488,7 @@
     function observe(root) {
       changes.observe(root, {
         subtree: true, childList: true, characterData: true,
-        attributeFilter: ['contenteditable', 'role', 'translate', 'hidden'],
+        attributeFilter: ['contenteditable', 'role', 'translate', 'hidden', ...(assist ? ['class', 'style'] : [])],
       });
     }
 
@@ -470,18 +513,18 @@
       changes.disconnect();
       viewport.disconnect();
       clearTimeout(batch);
-      pending.forEach(clearTimeout);
+      cancelAnimationFrame(frame);
+      for (const item of pending.values()) clearTimeout(item.timer);
       pending.clear();
       waitingForClick.clear();
-      boxless.clear();
       queued.clear();
       cache.clear();
       for (const root of layouts.keys()) undoLayout(root);
       walk(document, restore);
     }, { once: true });
     if (assist) {
-      window.addEventListener('scroll', checkBoxless, { signal, capture: true, passive: true });
-      window.addEventListener('resize', checkBoxless, { signal });
+      window.addEventListener('scroll', scheduleCheck, { signal, capture: true, passive: true });
+      window.addEventListener('resize', scheduleCheck, { signal });
       initial.forEach(remember);
     }
     observe(document);
