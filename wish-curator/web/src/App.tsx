@@ -221,6 +221,9 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
       prev.map((i) => (i.id === itemId ? { ...i, status: nextStatus, updated_at: new Date().toISOString() } : i)),
     );
     syncPatch(itemId, { status: nextStatus });
+    if (nextStatus === "archived") {
+      setSelectedId(null);
+    }
     setToast({ message, itemId, prevStatus });
   }
 
@@ -349,9 +352,28 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
             <div className="wish-list">
               {visibleItems.length === 0 ? (
                 <div className="card-subtle" style={{ marginTop: 14 }}>
-                  <p className="report-lead">
-                    아직 담아둔 카테고리가 없어요. 위 입력창에 <strong>가습기</strong>를 입력해 바로 분석 리포트를 확인해 보세요!
+                  <p className="report-lead" style={{ marginBottom: 10 }}>
+                    아직 담아둔 카테고리가 없어요. 이미 분석이 끝난 인기 카테고리를 1탭으로 바로 담아보세요!
                   </p>
+                  <div className="quick-pick-chips">
+                    {["가습기", "공기청정기", "제습기"].map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        className="link-btn"
+                        onClick={() => {
+                          if (session) {
+                            void persistNewCategory(cat, session);
+                          } else {
+                            setPendingCategory(cat);
+                            setJoinOpen(true);
+                          }
+                        }}
+                      >
+                        + {cat}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 visibleItems.map((item) => {

@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpDown, ExternalLink, LayoutGrid, Table2 } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, ExternalLink, LayoutGrid, Table2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { CategoryMasterReport, ModelCard, WishItem, WishStatus } from "../types/curator";
 
@@ -78,6 +78,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
   const [selectedSubtype, setSelectedSubtype] = useState<string>("전체");
   const [modelViewMode, setModelViewMode] = useState<ModelViewMode>("table");
   const [sortMode, setSortMode] = useState<ModelSortMode>("default");
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [constraintOpen, setConstraintOpen] = useState(false);
   const [constraintInput, setConstraintInput] = useState("");
 
@@ -134,16 +135,39 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
     <div>
       <header className="topbar">
         <button type="button" className="icon-btn" onClick={onBack}>
-          <ArrowLeft size={15} /> 목록
+          <ArrowLeft size={16} /> 목록
         </button>
-        <span className="wish-meta">
-          유형 {report.subtypes.length} · 모델 {totalModels} · 쟁점 {report.vs_debates.length}
-        </span>
+        <div className="top-actions">
+          <span className="wish-meta">
+            유형 {report.subtypes.length} · 모델 {totalModels}
+          </span>
+          <button
+            type="button"
+            className="icon-btn-ghost"
+            aria-label="목록에서 삭제"
+            title="목록에서 삭제"
+            onClick={() => onStatusChange(item.id, "archived", `‘${report.category}’를 목록에서 삭제했어요`)}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       </header>
 
       <section className="report-hero">
         <h1>{report.category}</h1>
-        <p className="report-lead">{report.executive_summary}</p>
+        <p className={`report-lead ${summaryExpanded ? "" : "report-lead-clamped"}`}>
+          {report.executive_summary}
+        </p>
+        {report.executive_summary.length > 75 && (
+          <button
+            type="button"
+            className="text-action-btn"
+            style={{ padding: "4px 0 0", marginTop: 2 }}
+            onClick={() => setSummaryExpanded((v) => !v)}
+          >
+            {summaryExpanded ? "접기" : "요약 더보기"}
+          </button>
+        )}
         {item.constraints.length > 0 && (
           <div className="constraint-tags">
             {item.constraints.map((c) => (
@@ -170,7 +194,12 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
             role="tab"
             aria-selected={tab === key}
             className="tab-btn"
-            onClick={() => setTab(key)}
+            onClick={() => {
+              setTab(key);
+              if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }
+            }}
           >
             {label}
           </button>

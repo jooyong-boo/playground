@@ -58,6 +58,8 @@ button,
 input {
   font: inherit;
   color: inherit;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 a {
@@ -87,9 +89,9 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px;
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) 16px 12px;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
@@ -125,14 +127,16 @@ a:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 36px;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
-  font-size: 0.84rem;
+  font-size: 0.83rem;
   font-weight: 600;
   color: var(--ink-secondary);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .icon-btn:hover {
@@ -245,11 +249,12 @@ a:hover {
 
 .quick-add input {
   flex: 1;
-  padding: 11px 14px;
+  min-height: 44px;
+  padding: 10px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--surface);
-  font-size: 0.94rem;
+  font-size: 16px;
 }
 
 .quick-add input::placeholder {
@@ -413,13 +418,13 @@ a:hover {
 
 /* Report Detail: 매거진 아티클 스타일 */
 .report-hero {
-  padding: 24px 20px 20px;
+  padding: 16px 16px 14px;
   border-bottom: 1px solid var(--line);
 }
 
 .report-hero h1 {
-  margin: 0 0 10px;
-  font-size: 1.72rem;
+  margin: 0 0 6px;
+  font-size: 1.5rem;
   font-weight: 800;
   letter-spacing: -0.035em;
   line-height: 1.2;
@@ -427,10 +432,17 @@ a:hover {
 
 .report-lead {
   margin: 0;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   color: var(--ink-secondary);
-  line-height: 1.62;
+  line-height: 1.58;
   word-break: keep-all;
+}
+
+.report-lead-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .constraint-tags {
@@ -859,11 +871,18 @@ a:hover {
 
 .text-input {
   width: 100%;
-  padding: 11px 13px;
+  min-height: 44px;
+  padding: 10px 13px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--bg);
-  font-size: 0.94rem;
+  font-size: 16px;
+}
+
+.quick-pick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .text-input:focus {
@@ -933,16 +952,16 @@ a:hover {
 
 .spec-table th,
 .spec-table td {
-  padding: 12px 12px;
+  padding: 10px 10px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
-  min-width: 148px;
-  max-width: 210px;
+  min-width: 140px;
+  max-width: 195px;
   word-break: keep-all;
 }
 
 .spec-table thead th {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--ink-muted);
   background: var(--surface-subtle);
@@ -953,8 +972,8 @@ a:hover {
   position: sticky;
   left: 0;
   z-index: 2;
-  min-width: 168px;
-  max-width: 196px;
+  min-width: 126px;
+  max-width: 138px;
   background: var(--bg);
   border-right: 1px solid var(--line);
 }
@@ -1013,8 +1032,9 @@ a:hover {
 }
 
 .product-thumb-sm {
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
+  font-size: 0.62rem;
 }
 
 .product-thumb-md {
