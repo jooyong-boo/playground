@@ -1,5 +1,6 @@
-import { Bell, Check, ChevronDown, Copy, Download, PlusSquare, Share, Smartphone, X } from "lucide-react";
+import { Bell, Check, ChevronDown, Copy, Download, PlusSquare, Send, Share, Smartphone, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { PushSubscriptionPayload } from "../types/curator";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -24,8 +25,33 @@ export function isIOSDevice(): boolean {
   return /iPhone|iPad|iPod/i.test(window.navigator.userAgent);
 }
 
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const output = new Uint8Array(new ArrayBuffer(rawData.length));
+  for (let i = 0; i < rawData.length; i += 1) {
+    output[i] = rawData.charCodeAt(i);
+  }
+  return output;
+}
+
+function serializeSubscription(sub: PushSubscription): PushSubscriptionPayload | null {
+  const json = sub.toJSON();
+  if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return null;
+  return {
+    endpoint: json.endpoint,
+    keys: {
+      p256dh: json.keys.p256dh,
+      auth: json.keys.auth,
+    },
+  };
+}
+
 export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
   const [pushStatus, setPushStatus] = useState<string | null>(null);
+  const [activeSub, setActiveSub] = useState<PushSubscriptionPayload | null>(null);
+  const [sendingTest, setSendingTest] = useState(false);
   const [copied, setCopied] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDone, setInstallDone] = useState(false);
@@ -38,6 +64,19 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
     window.addEventListener("beforeinstallprompt", handler);
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
+
+  useEffect(() => {
+    if (!open || typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager?.getSubscription())
+      .then((sub) => {
+        if (sub) {
+          const serialized = serializeSubscription(sub);
+          if (serialized) setActiveSub(serialized);
+        }
+      })
+      .catch(() => {});
+  }, [open]);
 
   if (!open) return null;
 
@@ -57,7 +96,7 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
 
   async function handleEnablePush() {
     if (typeof window === "undefined" || !("Notification" in window) || !("serviceWorker" in navigator)) {
-      setPushStatus("지금 열려 있는 브라우저에서는 알림을 켤 수 없어요. 아래 안내대로 홈 화면에 추가한 뒤 아이콘으로 열어주세요.");
+      setPushStatus("지금 열려 있는 브라우저에서는 알림을 켤 수 없어요. 위 안내대로 홈 화면에 추가한 뒤 아이콘으로 열어주세요.");
       return;
     }
     try {
@@ -66,9 +105,62 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
         setPushStatus("알림이 꺼져 있어요. 휴대폰 설정에서 추천장인 알림을 허용해 주세요.");
         return;
       }
-      setPushStatus("알림이 켜졌어요! 새 카테고리 분석이 끝나면 휴대폰으로 바로 알려드릴게요.");
+
+      const cfgRes = await fetch(`${apiBaseUrl}/api/config`);
+      const cfg = (cfgRes.ok ? await cfgRes.json() : {}) as { vapidPublicKey?: string | null };
+      if (!cfg.vapidPublicKey) {
+        setPushStatus("서버 푸시 키가 아직 설정되지 않았어요.");
+        return;
+      }
+
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(cfg.vapidPublicKey),
+        });
+      }
+      const serialized = serializeSubscription(sub);
+      if (!serialized) {
+        setPushStatus("푸시 구독 정보를 읽지 못했어요. 다시 시도해 주세요.");
+        return;
+      }
+
+      const saveRes = await fetch(`${apiBaseUrl}/api/push/subscribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(serialized),
+      });
+      if (!saveRes.ok) {
+        setPushStatus("서버에 알림 구독을 저장하지 못했어요.");
+        return;
+      }
+      setActiveSub(serialized);
+      setPushStatus("알림이 켜졌어요! 아래 버튼으로 지금 바로 잠금화면 테스트 알림을 받아볼 수 있어요.");
     } catch {
-      setPushStatus("알림 설정 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.");
+      setPushStatus("아이폰에서는 Safari 탭이 아니라 ‘홈 화면에 추가’한 아이콘으로 열어야 알림을 켤 수 있어요.");
+    }
+  }
+
+  async function handleSendTestPush() {
+    if (!activeSub) return;
+    setSendingTest(true);
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/push/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: activeSub }),
+      });
+      if (res.ok) {
+        setPushStatus("테스트 알림을 보냈어요! 몇 초 안에 휴대폰 알림으로 도착합니다.");
+      } else {
+        setPushStatus("테스트 알림 발송에 실패했어요.");
+      }
+    } catch {
+      setPushStatus("서버에 연결할 수 없어요.");
+    } finally {
+      setSendingTest(false);
     }
   }
 
@@ -101,7 +193,6 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
         </div>
 
         <div className="section-stack">
-          {/* 1. 일반인 친화적 홈 화면 추가 시각 가이드 */}
           <section className="card">
             <div className="wish-card-head">
               <h3 className="card-title" style={{ margin: 0 }}>
@@ -160,21 +251,38 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
             )}
           </section>
 
-          {/* 2. 알림 켜기 */}
           <section className="card">
-            <h3 className="card-title">2. 새 리포트 도착 알림 받기</h3>
-            <p className="report-lead" style={{ marginBottom: 12 }}>
+            <div className="wish-card-head">
+              <h3 className="card-title" style={{ margin: 0 }}>
+                2. 새 리포트 도착 알림 받기
+              </h3>
+              {activeSub && <span className="badge badge-purchased">연결됨</span>}
+            </div>
+            <p className="report-lead" style={{ marginTop: 6, marginBottom: 12 }}>
               사고 싶은 카테고리의 분석이 끝나거나 주간 시세가 업데이트되면 휴대폰 잠금화면으로 바로 알려드려요.
             </p>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={handleEnablePush}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
-              <Bell size={16} />
-              푸시 알림 켜기
-            </button>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleEnablePush}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <Bell size={16} />
+                푸시 알림 켜기
+              </button>
+              {activeSub && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={sendingTest}
+                  onClick={handleSendTestPush}
+                >
+                  <Send size={14} />
+                  {sendingTest ? "보내는 중..." : "테스트 알림 보내기"}
+                </button>
+              )}
+            </div>
             {pushStatus && (
               <p className="wish-meta" style={{ marginTop: 10 }}>
                 {pushStatus}
@@ -182,7 +290,6 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
             )}
           </section>
 
-          {/* 3. 파워유저용 고급 설정 (기본 접힘) */}
           <details className="card advanced-box">
             <summary className="advanced-summary">
               <span>아이폰 미리알림 · iOS 단축어 자동 연동 (고급)</span>

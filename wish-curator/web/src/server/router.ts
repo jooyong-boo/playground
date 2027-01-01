@@ -146,6 +146,36 @@ export async function handleApiRequest(request: Request, env: ApiEnv): Promise<R
     return jsonResponse(created, 201);
   }
 
+  // 푸시 구독 등록 (홈 화면 앱에서 바로 알림 켤 수 있도록 공개 허용)
+  if (method === "POST" && path === "/api/push/subscribe") {
+    const body = (await request.json().catch(() => null)) as PushSubscriptionPayload | null;
+    if (!body?.endpoint || !body.keys?.p256dh || !body.keys?.auth) {
+      return jsonResponse({ error: "Invalid push subscription" }, 400);
+    }
+    await env.store.savePushSubscription(body);
+    return jsonResponse({ ok: true }, 201);
+  }
+
+  // 본인 구독 1건으로 테스트 잠금화면 푸시 즉시 발송
+  if (method === "POST" && path === "/api/push/test") {
+    const body = (await request.json().catch(() => null)) as {
+      subscription?: PushSubscriptionPayload;
+    } | null;
+    const sub = body?.subscription;
+    if (!sub?.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+      return jsonResponse({ error: "Invalid subscription" }, 400);
+    }
+    await env.store.savePushSubscription(sub);
+    if (env.onSendPush) {
+      await env.onSendPush([sub], {
+        title: "추천장인 알림 연결 완료",
+        body: "새 카테고리 분석이 끝나면 이렇게 잠금화면으로 바로 알려드려요!",
+        url: "/",
+      });
+    }
+    return jsonResponse({ ok: true }, 200);
+  }
+
   const actor = await resolveActor(request, env);
 
   // 목록 조회: 일반 유저는 본인 것만, admin(?all=1)은 전체, 미인증은 기본 owner 공개 목록
@@ -224,15 +254,6 @@ export async function handleApiRequest(request: Request, env: ApiEnv): Promise<R
       await env.onDispatchResearch([updated]);
     }
     return jsonResponse({ item: updated }, 200);
-  }
-
-  if (method === "POST" && path === "/api/push/subscribe") {
-    const body = (await request.json().catch(() => null)) as PushSubscriptionPayload | null;
-    if (!body?.endpoint || !body.keys?.p256dh || !body.keys?.auth) {
-      return jsonResponse({ error: "Invalid push subscription" }, 400);
-    }
-    await env.store.savePushSubscription(body);
-    return jsonResponse({ ok: true }, 201);
   }
 
   // 워커·iOS 단축어 전용 관리자 엔드포인트
