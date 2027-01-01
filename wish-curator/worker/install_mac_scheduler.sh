@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # 어느 Mac에서나 1줄로 실행해 추천장인 구독 CLI 워커를 매일 20:00 자동 실행(launchd) 등록.
 # 사용법:
-#   ./install_mac_scheduler.sh claude   # 또는 agy / codex
+#   ./install_mac_scheduler.sh claude 7   # 엔진(claude/agy/codex), 재분석 쿨다운 일수(기본 7일)
 set -euo pipefail
 
 ENGINE="${1:-claude}"
+COOLDOWN_DAYS="${2:-7}"
 WORKER_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$(cd "$WORKER_DIR/../web" && pwd)/.env.local"
 UV_BIN="$(command -v uv)"
@@ -34,7 +35,7 @@ set -a
 source "$ENV_FILE"
 set +a
 cd "$WORKER_DIR"
-exec "$UV_BIN" run python worker.py --engine "$ENGINE" --api-url "https://wish-curator.pages.dev" --api-token "\$API_TOKEN" --max-items 2 --cooldown-days 30
+exec "$UV_BIN" run python worker.py --engine "$ENGINE" --api-url "https://wish-curator.pages.dev" --api-token "\$API_TOKEN" --max-items 2 --cooldown-days "$COOLDOWN_DAYS"
 EOF
 chmod +x "$RUN_SCRIPT"
 
@@ -69,6 +70,6 @@ launchctl load "$PLIST_PATH"
 
 echo "등록 완료!"
 echo "  - 엔진:   $ENGINE (구독 CLI · API 비용 \$0)"
-echo "  - 스케줄: 매일 20:00 (미분석 또는 30일 경과 카테고리만 자동 실행)"
+echo "  - 스케줄: 매일 20:00 (미분석 또는 ${COOLDOWN_DAYS}일 경과 카테고리만 자동 실행)"
 echo "  - 로그:   $LOG_DIR/worker.out.log"
 echo "  - 해제:   launchctl unload \"$PLIST_PATH\" && rm \"$PLIST_PATH\""
