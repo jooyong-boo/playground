@@ -1,15 +1,16 @@
 name: Wish Curator Research Worker
 
 on:
+  # API 비용 방지를 위해 기본은 수동 실행만 활성화 (구독 CLI는 각 Mac의 launchd 스케줄러 사용)
+  # 클라우드 주간 자동 실행을 원하면 아래 schedule 주석을 해제하세요.
+  # schedule:
+  #   - cron: "0 11 * * 0"
   repository_dispatch:
     types: [wish_curator_research]
-  schedule:
-    # 매주 일요일 20:00 KST (UTC 11:00) 정기 로테이션 분석
-    - cron: "0 11 * * 0"
   workflow_dispatch:
     inputs:
       item_ids:
-        description: "분석할 특정 item id 목록 (쉼표 구분, 비우면 로테이션)"
+        description: "분석할 특정 item id 목록 (쉼표 구분, 비우면 미분석/30일 경과 항목 로테이션)"
         required: false
         default: ""
 
@@ -32,4 +33,4 @@ jobs:
           CURATOR_API_TOKEN: ${{ secrets.CURATOR_API_TOKEN }}
         run: |
           ITEM_IDS="${{ github.event.inputs.item_ids || join(github.event.client_payload.item_ids, ',') }}"
-          uv run python worker.py --item-ids "$ITEM_IDS" --max-items 2
+          uv run python worker.py --engine api --item-ids "$ITEM_IDS" --max-items 2 --cooldown-days 30

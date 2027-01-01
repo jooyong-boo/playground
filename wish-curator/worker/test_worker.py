@@ -1,8 +1,15 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
-from worker import build_report_payload, post_report, select_items_for_research
+from worker import (
+    build_report_payload,
+    extract_json_object,
+    post_report,
+    run_subscription_cli,
+    select_items_for_research,
+)
 
 
 class _FakeResponse:
@@ -61,4 +68,20 @@ def test_select_items_respects_30_day_cooldown_and_deduplicates():
     ]
     picked = select_items_for_research(items, max_items=2, cooldown_days=30, now=now)
     assert [p["id"] for p in picked] == ["3", "2"]
+
+
+def test_extract_json_and_subscription_cli():
+    raw = '여기가 결과입니다:\n```json\n{"category": "에어프라이어", "subtypes": []}\n```\n끝.'
+    assert extract_json_object(raw)["category"] == "에어프라이어"
+
+    seen_cmd = {}
+
+    def fake_runner(cmd, **kwargs):
+        seen_cmd["cmd"] = cmd
+        return SimpleNamespace(returncode=0, stdout=raw, stderr="")
+
+    parsed = run_subscription_cli("claude", "에어프라이어 분석", runner=fake_runner)
+    assert seen_cmd["cmd"][:2] == ["claude", "-p"]
+    assert parsed["category"] == "에어프라이어"
+
 
