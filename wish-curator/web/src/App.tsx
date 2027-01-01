@@ -65,6 +65,7 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
   const [newCategory, setNewCategory] = useState("");
   const [syncOpen, setSyncOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [pendingCategory, setPendingCategory] = useState<string | null>(null);
   const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
   const [toast, setToast] = useState<{
     message: string;
@@ -101,14 +102,56 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
   const resolvedApiBase =
     apiBaseUrl || (typeof window !== "undefined" ? window.location.origin : "https://wish-curator.pages.dev");
 
-  function handleJoined(nextSession: UserSession) {
-    setSession(nextSession);
+  async function persistNewCategory(trimmed: string, activeSession: UserSession): Promise<boolean> {
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/items`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${activeSession.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ raw_text: trimmed }),
+      });
+      if (res.status === 401) {
+        handleLogout();
+        setPendingCategory(trimmed);
+        setJoinOpen(true);
+        setToast({ message: "세션이 만료되었어요. 다시 입장해 주세요." });
+        return false;
+      }
+      if (!res.ok) {
+        setToast({ message: "서버 저장에 실패했어요. 잠시 후 다시 시도해 주세요." });
+        return false;
+      }
+      const data = (await res.json()) as { item: WishItem; cache_hit?: boolean };
+      setItems((prev) => [data.item, ...prev.filter((i) => i.id !== data.item.id)]);
+      setToast({
+        message: data.cache_hit
+          ? "이미 분석된 카테고리 리포트를 바로 불러왔어요!"
+          : `‘${data.item.normalized_category}’ 저장 완료! 다음 분석 주기에 리포트가 채워집니다.`,
+      });
+      return true;
+    } catch {
+      setToast({ message: "네트워크 오류로 저장하지 못했어요. 다시 시도해 주세요." });
+      return false;
+    }
+  }
+
+  async function handleJoined(nextSession: UserSession) {
     try {
       window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
     } catch {
       // ignore storage errors
     }
-    setToast({ message: `${nextSession.nickname}님, 환영해요!` });
+    if (pendingCategory) {
+      const toSave = pendingCategory;
+      setPendingCategory(null);
+      setNewCategory("");
+      await persistNewCategory(toSave, nextSession);
+    } else {
+      setToast({ message: `${nextSession.nickname}님, 환영해요!` });
+    }
+    setSession(nextSession);
   }
 
   function handleLogout() {
@@ -125,29 +168,19 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
     e.preventDefault();
     const trimmed = newCategory.trim();
     if (!trimmed) return;
+
+    // 실제 배포 환경에서 미입장 상태면 가짜 로컬 저장 대신 입장 시트를 열어 저장을 보장
+    if (!initialItems && !session) {
+      setPendingCategory(trimmed);
+      setJoinOpen(true);
+      return;
+    }
+
     setNewCategory("");
 
     if (session) {
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/items`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${session.token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ raw_text: trimmed }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { item: WishItem; cache_hit?: boolean };
-          setItems((prev) => [data.item, ...prev]);
-          if (data.cache_hit) {
-            setToast({ message: "이미 분석된 카테고리 리포트를 바로 불러왔어요!" });
-          }
-          return;
-        }
-      } catch {
-        // fallback below
-      }
+      await persistNewCategory(trimmed, session);
+      return;
     }
 
     const now = new Date().toISOString();
@@ -368,8 +401,16 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
       <SyncSheet open={syncOpen} onClose={() => setSyncOpen(false)} apiBaseUrl={resolvedApiBase} />
       <JoinSheet
         open={joinOpen}
-        onClose={() => setJoinOpen(false)}
+        onClose={() => {
+          setJoinOpen(false);
+          setPendingCategory(null);
+        }}
         apiBaseUrl={apiBaseUrl}
+        reasonMessage={
+          pendingCategory
+            ? `‘${pendingCategory}’를 서버에 저장하려면 먼저 닉네임과 초대코드로 1번만 입장해 주세요. 입장하면 바로 자동 저장됩니다.`
+            : null
+        }
         onJoined={handleJoined}
       />
 

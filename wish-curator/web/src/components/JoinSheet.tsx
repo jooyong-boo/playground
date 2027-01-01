@@ -11,10 +11,11 @@ interface JoinSheetProps {
   open: boolean;
   onClose: () => void;
   apiBaseUrl: string;
+  reasonMessage?: string | null;
   onJoined: (session: UserSession) => void;
 }
 
-export function JoinSheet({ open, onClose, apiBaseUrl, onJoined }: JoinSheetProps) {
+export function JoinSheet({ open, onClose, apiBaseUrl, reasonMessage, onJoined }: JoinSheetProps) {
   const [nickname, setNickname] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -81,7 +82,8 @@ export function JoinSheet({ open, onClose, apiBaseUrl, onJoined }: JoinSheetProp
         </div>
 
         <p className="report-lead" style={{ marginBottom: 14 }}>
-          회원가입 없이 닉네임과 초대코드만 입력하면 나만의 위시리스트를 바로 쓸 수 있어요. 이미 분석된 카테고리는 기다리지 않고 즉시 열립니다.
+          {reasonMessage ||
+            "회원가입 없이 닉네임과 초대코드만 입력하면 나만의 위시리스트를 바로 쓸 수 있어요. 이미 분석된 카테고리는 기다리지 않고 즉시 열립니다."}
         </p>
 
         <form onSubmit={handleSubmit} className="section-stack">

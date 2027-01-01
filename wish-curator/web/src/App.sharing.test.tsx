@@ -104,4 +104,76 @@ describe("Phase 2 웹 UI 초대코드 입장 및 실서버 쓰기 연동", () =>
     expect(postCall?.auth).toBe("Bearer user-token-abc");
     expect((postCall?.body as { raw_text: string })?.raw_text).toBe("에어프라이어");
   });
+
+  it("미입장 상태에서 카테고리를 추가하면 입장 시트를 열고 입장 직후 서버에 자동 저장한다", async () => {
+    const user = userEvent.setup();
+    const posted: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+
+      if (url.endsWith("/api/items") && method === "GET") {
+        const items = posted.map((name, idx) => ({
+          id: `wish-${idx}`,
+          external_id: null,
+          raw_text: name,
+          normalized_category: name,
+          constraints: [],
+          status: "active",
+          last_researched_at: null,
+          last_reminded_at: null,
+          created_at: "2027-01-02T00:00:00Z",
+          updated_at: "2027-01-02T00:00:00Z",
+          latest_version: 0,
+          latest_report: null,
+        }));
+        return new Response(JSON.stringify({ items }), { status: 200 });
+      }
+      if (url.endsWith("/api/auth/join") && method === "POST") {
+        return new Response(
+          JSON.stringify({ user: { id: "u-2", nickname: body.nickname }, token: "tok-999" }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/api/items") && method === "POST") {
+        posted.push(body.raw_text);
+        return new Response(
+          JSON.stringify({
+            item: {
+              id: "wish-robot",
+              external_id: null,
+              raw_text: body.raw_text,
+              normalized_category: body.raw_text,
+              constraints: [],
+              status: "active",
+              last_researched_at: null,
+              last_reminded_at: null,
+              created_at: "2027-01-02T00:00:00Z",
+              updated_at: "2027-01-02T00:00:00Z",
+              latest_version: 0,
+              latest_report: null,
+            },
+            cache_hit: false,
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    render(<App />);
+    await user.type(screen.getByPlaceholderText(/카테고리 입력/i), "로봇청소기");
+    await user.click(screen.getByRole("button", { name: "추가" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/로봇청소기/)).toBeInTheDocument();
+    await user.type(within(dialog).getByPlaceholderText(/닉네임/i), "주용");
+    await user.type(within(dialog).getByPlaceholderText(/초대코드/i), "WISH-2027");
+    await user.click(within(dialog).getByRole("button", { name: /시작하기/i }));
+
+    expect(await screen.findByText("로봇청소기")).toBeInTheDocument();
+    expect(posted).toEqual(["로봇청소기"]);
+  });
 });
