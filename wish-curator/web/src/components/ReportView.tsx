@@ -1,8 +1,10 @@
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, ExternalLink, LayoutGrid, Table2 } from "lucide-react";
 import { useState } from "react";
-import type { CategoryMasterReport, WishItem, WishStatus } from "../types/curator";
+import type { CategoryMasterReport, ModelCard, WishItem, WishStatus } from "../types/curator";
 
 type ReportTab = "overview" | "decision" | "models" | "vs";
+type ModelViewMode = "table" | "cards";
+type ModelSortMode = "default" | "price_asc";
 
 interface ReportViewProps {
   item: WishItem;
@@ -12,14 +14,19 @@ interface ReportViewProps {
 }
 
 function naverUrl(model: string): string {
-  return `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(model)}`;
+  return `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(model)}&sort=price_asc`;
+}
+
+function coupangUrl(model: string): string {
+  return `https://www.coupang.com/np/search?q=${encodeURIComponent(model)}&sorter=salePriceAsc`;
 }
 
 function danawaUrl(model: string): string {
-  return `https://search.danawa.com/dsearch.php?k1=${encodeURIComponent(model)}`;
+  return `https://search.danawa.com/dsearch.php?k1=${encodeURIComponent(model)}&sort=priceASC`;
 }
 
-function safeHttpUrl(url: string): string | null {
+function safeHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
   try {
     const parsed = new URL(url);
     return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
@@ -28,9 +35,49 @@ function safeHttpUrl(url: string): string | null {
   }
 }
 
+function parseComparablePrice(model: ModelCard): number {
+  if (typeof model.price_krw === "number" && model.price_krw > 0) return model.price_krw;
+  const match = model.price_display.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*만/);
+  if (match) return Math.round(Number(match[1]) * 10000);
+  const rawNum = model.price_display.replace(/,/g, "").match(/(\d{4,})/);
+  if (rawNum) return Number(rawNum[1]);
+  return Number.MAX_SAFE_INTEGER;
+}
+
+function formatKrw(price: number): string {
+  return `${price.toLocaleString("ko-KR")}원`;
+}
+
+function ProductThumb({ model, imageUrl, size = "md" }: { model: string; imageUrl?: string | null; size?: "sm" | "md" }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const safeSrc = safeHttpUrl(imageUrl);
+  const brand = model.trim().split(/\s+/)[0] || model.slice(0, 2);
+  const shortBrand = brand.slice(0, 4);
+
+  if (safeSrc && !imgFailed) {
+    return (
+      <img
+        src={safeSrc}
+        alt={model}
+        className={`product-thumb product-thumb-${size}`}
+        loading="lazy"
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
+
+  return (
+    <div className={`product-thumb product-thumb-${size} product-thumb-fallback`} aria-hidden="true">
+      <span>{shortBrand}</span>
+    </div>
+  );
+}
+
 export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: ReportViewProps) {
   const [tab, setTab] = useState<ReportTab>("overview");
   const [selectedSubtype, setSelectedSubtype] = useState<string>("전체");
+  const [modelViewMode, setModelViewMode] = useState<ModelViewMode>("table");
+  const [sortMode, setSortMode] = useState<ModelSortMode>("default");
   const [constraintOpen, setConstraintOpen] = useState(false);
   const [constraintInput, setConstraintInput] = useState("");
 
@@ -62,6 +109,15 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
     selectedSubtype === "전체"
       ? report.subtype_lineups
       : report.subtype_lineups.filter((l) => l.subtype === selectedSubtype);
+
+  const flatModels: Array<{ subtype: string; model: ModelCard }> = visibleLineups.flatMap((lineup) =>
+    lineup.models.map((m) => ({ subtype: lineup.subtype, model: m })),
+  );
+
+  const sortedFlatModels =
+    sortMode === "price_asc"
+      ? [...flatModels].sort((a, b) => parseComparablePrice(a.model) - parseComparablePrice(b.model))
+      : flatModels;
 
   const totalModels = report.subtype_lineups.reduce((acc, s) => acc + s.models.length, 0);
 
@@ -190,7 +246,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
 
         {tab === "models" && (
           <div>
-            <div className="filter-row" role="group" aria-label="세부 유형 필터" style={{ marginBottom: 18 }}>
+            <div className="filter-row" role="group" aria-label="세부 유형 필터" style={{ marginBottom: 12 }}>
               {["전체", ...subtypeNames].map((name) => (
                 <button
                   key={name}
@@ -204,69 +260,178 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
               ))}
             </div>
 
-            <div className="section-stack">
-              {visibleLineups.map((lineup) => (
-                <section key={lineup.subtype} className="section-stack">
-                  <div className="subtype-group-head">
-                    <h2 className="subtype-group-title">{lineup.subtype}</h2>
-                    <p className="wish-meta" style={{ margin: "4px 0 0" }}>
-                      {lineup.one_line_verdict}
-                    </p>
-                  </div>
+            <div className="compare-toolbar">
+              <div className="segmented" role="group" aria-label="보기 방식">
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={modelViewMode === "table"}
+                  onClick={() => setModelViewMode("table")}
+                >
+                  <Table2 size={14} /> 표로 비교
+                </button>
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={modelViewMode === "cards"}
+                  onClick={() => setModelViewMode("cards")}
+                >
+                  <LayoutGrid size={14} /> 상세 보기
+                </button>
+              </div>
 
-                  {lineup.models.map((m) => (
-                    <article key={m.model} className="entry-block">
-                      <div className="wish-card-head">
-                        <h3 className="card-title" style={{ margin: 0 }}>
+              <button
+                type="button"
+                className="icon-btn icon-btn-outline"
+                onClick={() => setSortMode((m) => (m === "default" ? "price_asc" : "default"))}
+              >
+                <ArrowUpDown size={13} />
+                {sortMode === "price_asc" ? "낮은 가격순" : "유형별 정렬"}
+              </button>
+            </div>
+
+            {modelViewMode === "table" ? (
+              <div>
+                <p className="wish-meta" style={{ margin: "0 0 8px" }}>
+                  좌우로 밀어서 스펙과 최저가를 한눈에 비교해 보세요.
+                </p>
+                <div className="spec-table-wrap">
+                  <table className="spec-table">
+                    <thead>
+                      <tr>
+                        <th className="sticky-col">모델 · 시세</th>
+                        {report.comparison_axes.map((axis) => (
+                          <th key={axis}>{axis}</th>
+                        ))}
+                        <th>최저가 비교</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedFlatModels.map(({ subtype, model: m }) => {
+                        const specMap = new Map(m.specs.map((s) => [s.axis, s.value]));
+                        return (
+                          <tr key={`${subtype}-${m.model}`}>
+                            <th scope="row" className="sticky-col">
+                              <div className="table-model-cell">
+                                <ProductThumb model={m.model} imageUrl={m.image_url} size="sm" />
+                                <div className="table-model-meta">
+                                  <span className="table-subtype">{subtype}</span>
+                                  <strong className="table-model-name">{m.model}</strong>
+                                  <span className="price-figure" style={{ fontSize: "0.84rem" }}>
+                                    {m.price_display}
+                                  </span>
+                                </div>
+                              </div>
+                            </th>
+                            {report.comparison_axes.map((axis) => (
+                              <td key={axis}>{specMap.get(axis) ?? "-"}</td>
+                            ))}
+                            <td>
+                              <div className="table-links">
+                                <a href={naverUrl(m.model)} target="_blank" rel="noreferrer">
+                                  네이버
+                                </a>
+                                <a href={coupangUrl(m.model)} target="_blank" rel="noreferrer">
+                                  쿠팡
+                                </a>
+                                <a href={danawaUrl(m.model)} target="_blank" rel="noreferrer">
+                                  다나와
+                                </a>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="section-stack">
+                {sortedFlatModels.map(({ subtype, model: m }) => (
+                  <article key={`${subtype}-${m.model}`} className="entry-block">
+                    <div className="model-header-row">
+                      <ProductThumb model={m.model} imageUrl={m.image_url} size="md" />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <span className="entry-index">{subtype}</span>
+                        <h3 className="card-title" style={{ margin: "0 0 2px" }}>
                           {m.model}
                         </h3>
-                        <span className="price-figure">{m.price_display}</span>
+                        <p className="wish-meta" style={{ margin: 0 }}>
+                          {m.position}
+                        </p>
                       </div>
-                      <p className="wish-meta" style={{ margin: "4px 0 0" }}>
-                        {m.position}
-                      </p>
+                      <span className="price-figure">{m.price_display}</span>
+                    </div>
 
-                      <div className="spec-list">
-                        {m.specs.map((sp) => (
-                          <div key={sp.axis} className="spec-row">
-                            <span className="kv-label">{sp.axis}</span>
-                            <span className="kv-value">{sp.value}</span>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="pros-cons">
-                        <div className="note-pro">
-                          <strong>장점</strong>
-                          <ul>
-                            {m.pros.map((p) => (
-                              <li key={p}>{p}</li>
-                            ))}
-                          </ul>
+                    <div className="spec-list">
+                      {m.specs.map((sp) => (
+                        <div key={sp.axis} className="spec-row">
+                          <span className="kv-label">{sp.axis}</span>
+                          <span className="kv-value">{sp.value}</span>
                         </div>
-                        <div className="note-con">
-                          <strong>실사용 단점 · 고질병</strong>
-                          <ul>
-                            {m.cons_and_issues.map((c) => (
-                              <li key={c}>{c}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
+                      ))}
+                    </div>
 
-                      <div className="link-row">
-                        <a className="link-btn" href={naverUrl(m.model)} target="_blank" rel="noreferrer">
-                          네이버쇼핑 <ExternalLink size={12} />
-                        </a>
-                        <a className="link-btn" href={danawaUrl(m.model)} target="_blank" rel="noreferrer">
-                          다나와 <ExternalLink size={12} />
-                        </a>
+                    <div className="pros-cons">
+                      <div className="note-pro">
+                        <strong>장점</strong>
+                        <ul>
+                          {m.pros.map((p) => (
+                            <li key={p}>{p}</li>
+                          ))}
+                        </ul>
                       </div>
-                    </article>
-                  ))}
-                </section>
-              ))}
-            </div>
+                      <div className="note-con">
+                        <strong>실사용 단점 · 고질병</strong>
+                        <ul>
+                          {m.cons_and_issues.map((c) => (
+                            <li key={c}>{c}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {m.price_offers && m.price_offers.length > 0 && (
+                      <div className="offers-box">
+                        <span className="kv-label">판매처별 최저가</span>
+                        <ul className="offers-list">
+                          {m.price_offers.slice(0, 3).map((offer, idx) => {
+                            const href = safeHttpUrl(offer.url);
+                            return (
+                              <li key={`${offer.mall}-${offer.price_krw}`}>
+                                <span>
+                                  {idx === 0 && <strong className="lowest-tag">최저</strong>} {offer.mall}
+                                </span>
+                                {href ? (
+                                  <a href={href} target="_blank" rel="noreferrer">
+                                    {formatKrw(offer.price_krw)}
+                                  </a>
+                                ) : (
+                                  <span>{formatKrw(offer.price_krw)}</span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="link-row">
+                      <a className="link-btn" href={naverUrl(m.model)} target="_blank" rel="noreferrer">
+                        네이버 최저가 <ExternalLink size={12} />
+                      </a>
+                      <a className="link-btn" href={coupangUrl(m.model)} target="_blank" rel="noreferrer">
+                        쿠팡 최저가 <ExternalLink size={12} />
+                      </a>
+                      <a className="link-btn" href={danawaUrl(m.model)} target="_blank" rel="noreferrer">
+                        다나와 <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

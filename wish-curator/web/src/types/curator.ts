@@ -21,11 +21,19 @@ export interface SpecEntry {
   value: string;
 }
 
+export interface PriceOffer {
+  mall: string;
+  price_krw: number;
+  url: string;
+}
+
 export interface ModelCard {
   model: string;
   position: string;
   price_display: string;
   price_krw: number | null;
+  image_url?: string | null;
+  price_offers?: PriceOffer[];
   specs: SpecEntry[];
   pros: string[];
   cons_and_issues: string[];

@@ -80,13 +80,16 @@ describe("추천장인 모바일 웹·PWA UI", () => {
     await user.click(screen.getByRole("tab", { name: "상황별 선택" }));
     expect(screen.getByText(/조지루시 EE-DVH35K/)).toBeInTheDocument();
 
-    // 3) 모델 비교 탭 + 유형 필터 칩
+    // 3) 모델 비교 탭 + 표로 비교 기본 + 유형 필터 칩 + 상세 보기 전환
     await user.click(screen.getByRole("tab", { name: "모델 비교" }));
+    expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByText("조지루시 EE-DVH35K")).toBeInTheDocument();
     expect(screen.getByText("제로웰 ZWH-500W")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "자연기화식" }));
     expect(screen.getByText("제로웰 ZWH-500W")).toBeInTheDocument();
     expect(screen.queryByText("조지루시 EE-DVH35K")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /상세 보기/i }));
+    expect(screen.getAllByRole("link", { name: /쿠팡 최저가/i }).length).toBeGreaterThan(0);
 
     // 4) VS 쟁점 탭
     await user.click(screen.getByRole("tab", { name: "VS 쟁점" }));
