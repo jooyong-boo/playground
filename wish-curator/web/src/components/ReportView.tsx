@@ -41,17 +41,17 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
       <div>
         <div className="topbar">
           <button type="button" className="icon-btn" onClick={onBack}>
-            <ArrowLeft size={16} /> 목록
+            <ArrowLeft size={15} /> 목록
           </button>
-          <span className="brand-tag">분석 대기</span>
+          <span className="status-dot">분석 대기</span>
         </div>
         <div className="page-body">
-          <div className="card">
-            <h1 className="card-title">{item.normalized_category}</h1>
-            <p className="report-lead">
-              아직 리서치 워커가 분석을 완료하지 않았습니다. GitHub Actions 워커가 실행되면 카테고리 마스터 리포트가 자동으로 채워집니다.
-            </p>
-          </div>
+          <h1 className="card-title" style={{ fontSize: "1.4rem" }}>
+            {item.normalized_category}
+          </h1>
+          <p className="report-lead">
+            아직 리서치 워커가 분석을 완료하지 않았습니다. 다음 리서치 주기에 카테고리 마스터 리포트가 자동으로 채워집니다.
+          </p>
         </div>
       </div>
     );
@@ -78,22 +78,21 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
     <div>
       <header className="topbar">
         <button type="button" className="icon-btn" onClick={onBack}>
-          <ArrowLeft size={16} /> 목록
+          <ArrowLeft size={15} /> 목록
         </button>
-        <span className="brand-tag">
-          유형 {report.subtypes.length} · 모델 {totalModels}
+        <span className="wish-meta">
+          유형 {report.subtypes.length} · 모델 {totalModels} · 쟁점 {report.vs_debates.length}
         </span>
       </header>
 
       <section className="report-hero">
-        <p className="editorial-kicker">CATEGORY MASTER REPORT</p>
         <h1>{report.category}</h1>
         <p className="report-lead">{report.executive_summary}</p>
         {item.constraints.length > 0 && (
-          <div className="filter-row" style={{ marginTop: 10, marginBottom: 0 }}>
+          <div className="constraint-tags">
             {item.constraints.map((c) => (
-              <span key={c} className="badge badge-ready">
-                조건: {c}
+              <span key={c} className="constraint-tag">
+                {c}
               </span>
             ))}
           </div>
@@ -126,32 +125,28 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
         {tab === "overview" && (
           <div className="section-stack">
             {report.subtypes.map((st, idx) => (
-              <article key={st.name} className="card">
-                <div className="wish-card-head">
-                  <h2 className="card-title" style={{ margin: 0 }}>
-                    {st.name}
-                  </h2>
-                  <span className="badge badge-pending">유형 0{idx + 1}</span>
-                </div>
-                <p className="report-lead" style={{ marginTop: 6 }}>
-                  {st.how_it_works}
-                </p>
+              <article key={st.name} className="entry-block">
+                <span className="entry-index">0{idx + 1}</span>
+                <h2 className="card-title">{st.name}</h2>
+                <p className="report-lead">{st.how_it_works}</p>
+
                 <div className="pros-cons">
-                  <div className="box-pro">
+                  <div className="note-pro">
                     <strong>장점</strong>
-                    <p style={{ margin: "4px 0 0" }}>{st.pros}</p>
+                    <p style={{ margin: 0 }}>{st.pros}</p>
                   </div>
-                  <div className="box-con">
+                  <div className="note-con">
                     <strong>단점 · 주의</strong>
-                    <p style={{ margin: "4px 0 0" }}>{st.cons}</p>
+                    <p style={{ margin: 0 }}>{st.cons}</p>
                   </div>
                 </div>
-                <div className="kv-grid">
-                  <div className="kv-box">
+
+                <div className="spec-list">
+                  <div className="spec-row">
                     <span className="kv-label">세척 · 유지비</span>
                     <span className="kv-value">{st.maintenance}</span>
                   </div>
-                  <div className="kv-box">
+                  <div className="spec-row">
                     <span className="kv-label">추천 대상</span>
                     <span className="kv-value">{st.best_for}</span>
                   </div>
@@ -159,7 +154,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
               </article>
             ))}
 
-            <article className="card">
+            <article className="card-subtle">
               <h2 className="card-title">구매 전 체크리스트 & 시세 동향</h2>
               <p className="report-lead" style={{ marginBottom: 10 }}>
                 {report.market_timing}
@@ -175,16 +170,14 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
 
         {tab === "decision" && (
           <div className="section-stack">
-            {report.decision_matrix.map((rule) => (
-              <article key={rule.situation} className="card">
-                <div className="wish-card-head">
-                  <span className="badge badge-ready">{rule.recommended_subtype}</span>
-                </div>
-                <h2 className="card-title" style={{ marginTop: 8 }}>
-                  {rule.situation}
-                </h2>
+            {report.decision_matrix.map((rule, idx) => (
+              <article key={rule.situation} className="entry-block">
+                <span className="entry-index">
+                  0{idx + 1} · {rule.recommended_subtype}
+                </span>
+                <h2 className="card-title">{rule.situation}</h2>
                 <p className="report-lead">{rule.reason}</p>
-                <div className="kv-box" style={{ marginTop: 10 }}>
+                <div className="spec-row" style={{ marginTop: 10, borderTop: "1px solid var(--line)" }}>
                   <span className="kv-label">먼저 볼 대표 모델</span>
                   <span className="kv-value" style={{ fontWeight: 700 }}>
                     {rule.representative_models.join(" · ")}
@@ -197,7 +190,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
 
         {tab === "models" && (
           <div>
-            <div className="filter-row" role="group" aria-label="세부 유형 필터">
+            <div className="filter-row" role="group" aria-label="세부 유형 필터" style={{ marginBottom: 18 }}>
               {["전체", ...subtypeNames].map((name) => (
                 <button
                   key={name}
@@ -214,28 +207,28 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
             <div className="section-stack">
               {visibleLineups.map((lineup) => (
                 <section key={lineup.subtype} className="section-stack">
-                  <div>
-                    <p className="editorial-kicker" style={{ marginBottom: 2 }}>
-                      {lineup.subtype}
+                  <div className="subtype-group-head">
+                    <h2 className="subtype-group-title">{lineup.subtype}</h2>
+                    <p className="wish-meta" style={{ margin: "4px 0 0" }}>
+                      {lineup.one_line_verdict}
                     </p>
-                    <p className="report-lead">{lineup.one_line_verdict}</p>
                   </div>
 
                   {lineup.models.map((m) => (
-                    <article key={m.model} className="card">
+                    <article key={m.model} className="entry-block">
                       <div className="wish-card-head">
                         <h3 className="card-title" style={{ margin: 0 }}>
                           {m.model}
                         </h3>
-                        <span className="badge badge-ready">{m.price_display}</span>
+                        <span className="price-figure">{m.price_display}</span>
                       </div>
                       <p className="wish-meta" style={{ margin: "4px 0 0" }}>
                         {m.position}
                       </p>
 
-                      <div className="kv-grid">
+                      <div className="spec-list">
                         {m.specs.map((sp) => (
-                          <div key={sp.axis} className="kv-box">
+                          <div key={sp.axis} className="spec-row">
                             <span className="kv-label">{sp.axis}</span>
                             <span className="kv-value">{sp.value}</span>
                           </div>
@@ -243,7 +236,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
                       </div>
 
                       <div className="pros-cons">
-                        <div className="box-pro">
+                        <div className="note-pro">
                           <strong>장점</strong>
                           <ul>
                             {m.pros.map((p) => (
@@ -251,7 +244,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
                             ))}
                           </ul>
                         </div>
-                        <div className="box-con">
+                        <div className="note-con">
                           <strong>실사용 단점 · 고질병</strong>
                           <ul>
                             {m.cons_and_issues.map((c) => (
@@ -279,35 +272,39 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
 
         {tab === "vs" && (
           <div className="section-stack">
-            {report.vs_debates.map((vs) => (
-              <article key={vs.title} className="card">
-                <h2 className="card-title">{vs.title}</h2>
-                <p className="wish-meta" style={{ margin: "0 0 8px" }}>
-                  결정적 차이: {vs.key_difference}
-                </p>
-                <p className="report-lead">{vs.community_and_youtube_verdict}</p>
-                <div className="vs-split">
-                  <div className="vs-side">
-                    <strong>A를 고를 때</strong>
-                    <p style={{ margin: "4px 0 0" }}>{vs.choose_a_if}</p>
+            {report.vs_debates.map((vs, idx) => {
+              const vsHref = safeHttpUrl(vs.source_url);
+              return (
+                <article key={vs.title} className="entry-block">
+                  <span className="entry-index">VS 0{idx + 1}</span>
+                  <h2 className="card-title">{vs.title}</h2>
+                  <p className="wish-meta" style={{ margin: "0 0 8px" }}>
+                    결정적 차이 · {vs.key_difference}
+                  </p>
+                  <p className="report-lead">{vs.community_and_youtube_verdict}</p>
+                  <div className="vs-split">
+                    <div className="vs-side">
+                      <span className="vs-label">A를 고를 때</span>
+                      <p style={{ margin: 0 }}>{vs.choose_a_if}</p>
+                    </div>
+                    <div className="vs-side">
+                      <span className="vs-label">B를 고를 때</span>
+                      <p style={{ margin: 0 }}>{vs.choose_b_if}</p>
+                    </div>
                   </div>
-                  <div className="vs-side">
-                    <strong>B를 고를 때</strong>
-                    <p style={{ margin: "4px 0 0" }}>{vs.choose_b_if}</p>
-                  </div>
-                </div>
-                {safeHttpUrl(vs.source_url) && (
-                  <div className="link-row">
-                    <a className="link-btn" href={safeHttpUrl(vs.source_url)!} target="_blank" rel="noreferrer">
-                      출처: {vs.source_title} <ExternalLink size={12} />
-                    </a>
-                  </div>
-                )}
-              </article>
-            ))}
+                  {vsHref && (
+                    <div className="link-row">
+                      <a className="link-btn" href={vsHref} target="_blank" rel="noreferrer">
+                        출처: {vs.source_title} <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
 
             {report.sources.length > 0 && (
-              <article className="card">
+              <article className="card-subtle">
                 <h2 className="card-title">참고 출처</h2>
                 <ul className="plain-list" style={{ fontSize: "0.84rem" }}>
                   {report.sources.map((src) => {
@@ -331,7 +328,7 @@ export function ReportView({ item, onBack, onStatusChange, onAddConstraint }: Re
         )}
 
         {constraintOpen && (
-          <form className="card" style={{ marginTop: 14 }} onSubmit={submitConstraint}>
+          <form className="card-subtle" style={{ marginTop: 18 }} onSubmit={submitConstraint}>
             <h3 className="card-title">재분석 조건 추가</h3>
             <div className="quick-add" style={{ marginBottom: 0 }}>
               <input

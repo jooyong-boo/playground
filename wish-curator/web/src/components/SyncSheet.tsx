@@ -193,12 +193,12 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
         </div>
 
         <div className="section-stack">
-          <section className="card">
+          <section className="sheet-section">
             <div className="wish-card-head">
               <h3 className="card-title" style={{ margin: 0 }}>
                 1. 홈 화면에 앱처럼 추가하기 (10초)
               </h3>
-              {standalone && <span className="badge badge-purchased">설치됨</span>}
+              {standalone && <span className="status-dot status-purchased">설치됨</span>}
             </div>
             <p className="report-lead" style={{ marginTop: 6, marginBottom: 12 }}>
               앱스토어 다운로드 없이 홈 화면에 아이콘을 놓아두면, 일반 앱처럼 바로 열고 새 리포트 알림도 받을 수 있어요.
@@ -251,12 +251,12 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
             )}
           </section>
 
-          <section className="card">
+          <section className="sheet-section">
             <div className="wish-card-head">
               <h3 className="card-title" style={{ margin: 0 }}>
                 2. 새 리포트 도착 알림 받기
               </h3>
-              {activeSub && <span className="badge badge-purchased">연결됨</span>}
+              {activeSub && <span className="status-dot status-purchased">연결됨</span>}
             </div>
             <p className="report-lead" style={{ marginTop: 6, marginBottom: 12 }}>
               사고 싶은 카테고리의 분석이 끝나거나 주간 시세가 업데이트되면 휴대폰 잠금화면으로 바로 알려드려요.
@@ -290,7 +290,7 @@ export function SyncSheet({ open, onClose, apiBaseUrl }: SyncSheetProps) {
             )}
           </section>
 
-          <details className="card advanced-box">
+          <details className="sheet-section">
             <summary className="advanced-summary">
               <span>아이폰 미리알림 · iOS 단축어 자동 연동 (고급)</span>
               <ChevronDown size={16} />

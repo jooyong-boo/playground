@@ -31,10 +31,10 @@ const DEFAULT_DEMO_ITEMS: WishItem[] = [
 ];
 
 function statusBadge(item: WishItem): { label: string; className: string } {
-  if (item.status === "purchased") return { label: "구매 완료", className: "badge badge-purchased" };
-  if (item.status === "snoozed") return { label: "보류", className: "badge badge-snoozed" };
-  if (item.latest_report) return { label: "분석 완료", className: "badge badge-ready" };
-  return { label: "분석 대기", className: "badge badge-pending" };
+  if (item.status === "purchased") return { label: "구매 완료", className: "status-dot status-purchased" };
+  if (item.status === "snoozed") return { label: "보류", className: "status-dot status-snoozed" };
+  if (item.latest_report) return { label: "분석 완료", className: "status-dot status-ready" };
+  return { label: "분석 대기", className: "status-dot" };
 }
 
 function getInitialSelectedId(): string | null {
@@ -227,10 +227,10 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
         <>
           <header className="topbar">
             <div className="brand">
+              <span className="brand-mark" aria-hidden="true" />
               <h1 className="brand-title">추천장인</h1>
-              <span className="brand-tag">WISH CURATOR</span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="top-actions">
               {session ? (
                 <button type="button" className="icon-btn" onClick={handleLogout} title="로그아웃">
                   <UserRound size={14} />
@@ -243,8 +243,8 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
                   입장
                 </button>
               )}
-              <button type="button" className="icon-btn" onClick={() => setSyncOpen(true)}>
-                <SlidersHorizontal size={15} />
+              <button type="button" className="icon-btn icon-btn-outline" onClick={() => setSyncOpen(true)}>
+                <SlidersHorizontal size={14} />
                 앱 설치 · 연동
               </button>
             </div>
@@ -252,25 +252,20 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
 
           <main className="page-body">
             <section className="editorial-intro">
-              <p className="editorial-kicker">
-                {session ? `${session.nickname}님의 구매 리서치 데스크` : "PERSONAL BUYING DESK"}
-              </p>
-              <h2 className="editorial-headline">메모해 둔 카테고리, 사기 전에 한 번에 비교</h2>
+              {session && <p className="editorial-sub">{session.nickname}님의 구매 리서치 데스크</p>}
+              <h2 className="editorial-headline">사기 전에 한 번에 비교하는 카테고리 리포트</h2>
             </section>
 
             {!isStandaloneMode() && !installBannerDismissed && (
               <div className="install-banner" role="region" aria-label="홈 화면 추가 안내">
                 <div className="install-banner-body">
-                  <span className="guide-icon" aria-hidden="true">
-                    <Smartphone size={16} />
+                  <Smartphone size={15} />
+                  <span>
+                    <strong>홈 화면에 앱처럼 두고 알림 받기</strong> · 10초 설정
                   </span>
-                  <div>
-                    <strong>홈 화면에 앱처럼 두고 알림 받기</strong>
-                    <p>다운로드 없이 10초 만에 아이콘 추가하고 리포트 도착 알림을 받아보세요.</p>
-                  </div>
                 </div>
                 <div className="install-banner-actions">
-                  <button type="button" className="btn-primary btn-sm" onClick={() => setSyncOpen(true)}>
+                  <button type="button" className="text-action-btn" onClick={() => setSyncOpen(true)}>
                     방법 보기
                   </button>
                   <button
@@ -279,7 +274,7 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
                     aria-label="설치 안내 닫기"
                     onClick={() => setInstallBannerDismissed(true)}
                   >
-                    <X size={15} />
+                    <X size={14} />
                   </button>
                 </div>
               </div>
@@ -320,7 +315,7 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
 
             <div className="wish-list">
               {visibleItems.length === 0 ? (
-                <div className="card">
+                <div className="card-subtle" style={{ marginTop: 14 }}>
                   <p className="report-lead">
                     아직 담아둔 카테고리가 없어요. 위 입력창에 <strong>가습기</strong>를 입력해 바로 분석 리포트를 확인해 보세요!
                   </p>
@@ -336,7 +331,7 @@ export function App({ initialItems, apiBaseUrl = "" }: AppProps) {
                     <button
                       key={item.id}
                       type="button"
-                      className="wish-card"
+                      className="wish-row"
                       onClick={() => setSelectedId(item.id)}
                     >
                       <div className="wish-card-head">
