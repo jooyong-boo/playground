@@ -1,0 +1,18 @@
+{
+  "name": "추천장인 · 카테고리 구매 리서치",
+  "short_name": "추천장인",
+  "description": "아이폰 위젯 메모 기반 카테고리 마스터 구매 리서치 에이전트",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F5F0",
+  "theme_color": "#1E40AF",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

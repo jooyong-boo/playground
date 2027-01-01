@@ -1,0 +1,35 @@
+name: Wish Curator Research Worker
+
+on:
+  repository_dispatch:
+    types: [wish_curator_research]
+  schedule:
+    # 매주 일요일 20:00 KST (UTC 11:00) 정기 로테이션 분석
+    - cron: "0 11 * * 0"
+  workflow_dispatch:
+    inputs:
+      item_ids:
+        description: "분석할 특정 item id 목록 (쉼표 구분, 비우면 로테이션)"
+        required: false
+        default: ""
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wish-curator/worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Run category master research worker
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CURATOR_API_URL: ${{ secrets.CURATOR_API_URL }}
+          CURATOR_API_TOKEN: ${{ secrets.CURATOR_API_TOKEN }}
+        run: |
+          ITEM_IDS="${{ github.event.inputs.item_ids || join(github.event.client_payload.item_ids, ',') }}"
+          uv run python worker.py --item-ids "$ITEM_IDS" --max-items 2

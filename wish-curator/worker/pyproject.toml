@@ -1,0 +1,9 @@
+[project]
+name = "wish-curator-worker"
+version = "0.1.0"
+description = "추천장인 GitHub Actions 리서치 워커 (카테고리 마스터 분석 -> Cloudflare API)"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=1.0.0",
+    "pydantic>=2.0.0",
+]

@@ -1,0 +1,9 @@
+[project]
+name = "wish-curator-prototype"
+version = "0.1.0"
+description = "추천장인 리서치 엔진 프로토타입 (커뮤니티·유튜브·가격 멀티소스 분석)"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=1.0.0",
+    "pydantic>=2.0.0",
+]

@@ -1,0 +1,9 @@
+name = "wish-curator"
+compatibility_date = "2025-05-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wish-curator-db"
+database_id = "0525da71-dc54-4514-922e-a31805d3eb8f"
+migrations_dir = "migrations"
