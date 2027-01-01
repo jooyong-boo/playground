@@ -1,7 +1,8 @@
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 
-from worker import build_report_payload, post_report
+from worker import build_report_payload, post_report, select_items_for_research
 
 
 class _FakeResponse:
@@ -48,3 +49,16 @@ def test_worker_builds_and_posts_report_payload():
     assert captured["auth"] == "Bearer secret-token"
     assert captured["body"]["wish_item_id"] == "wish-humidifier"
     assert res["report"]["version"] == 1
+
+
+def test_select_items_respects_30_day_cooldown_and_deduplicates():
+    now = datetime(2027, 2, 1, 0, 0, tzinfo=timezone.utc)
+    items = [
+        {"id": "1", "normalized_category": "가습기", "last_researched_at": "2027-01-20T00:00:00Z"},  # 12일 전 -> 스킵
+        {"id": "2", "normalized_category": "제습기", "last_researched_at": "2026-12-20T00:00:00Z"},  # 43일 전 -> 대상
+        {"id": "3", "normalized_category": "공기청정기", "last_researched_at": None},  # 미분석 -> 최우선
+        {"id": "4", "normalized_category": "공기청정기", "last_researched_at": None},  # 중복 카테고리 -> 스킵
+    ]
+    picked = select_items_for_research(items, max_items=2, cooldown_days=30, now=now)
+    assert [p["id"] for p in picked] == ["3", "2"]
+

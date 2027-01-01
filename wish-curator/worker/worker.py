@@ -8,12 +8,15 @@ Cloudflare Pages API에서 활성 카테고리를 조회해 v2 카테고리 마�
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+DEFAULT_COOLDOWN_DAYS = 30
 
 
 def build_report_payload(
@@ -70,12 +73,58 @@ def fetch_active_items(
         return body.get("items", [])
 
 
+def select_items_for_research(
+    items: list[dict[str, Any]],
+    target_item_ids: list[str] | None = None,
+    max_items: int = 2,
+    cooldown_days: int = DEFAULT_COOLDOWN_DAYS,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """미분석 항목 또는 cooldown_days 이상 지난 항목만 중복 카테고리 없이 선별."""
+    if target_item_ids:
+        target_set = set(target_item_ids)
+        return [it for it in items if it.get("id") in target_set]
+
+    ref_now = now or datetime.now(timezone.utc)
+    cutoff = ref_now - timedelta(days=cooldown_days)
+
+    eligible: list[dict[str, Any]] = []
+    for it in items:
+        last_str = it.get("last_researched_at")
+        if not last_str:
+            eligible.append(it)
+            continue
+        try:
+            last_dt = datetime.fromisoformat(last_str.replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            if last_dt <= cutoff:
+                eligible.append(it)
+        except ValueError:
+            eligible.append(it)
+
+    eligible.sort(key=lambda it: it.get("last_researched_at") or "")
+    deduped: list[dict[str, Any]] = []
+    seen_cats: set[str] = set()
+    for it in eligible:
+        cat_key = (it.get("normalized_category") or it.get("raw_text") or "").strip().lower()
+        if cat_key and cat_key in seen_cats:
+            continue
+        if cat_key:
+            seen_cats.add(cat_key)
+        deduped.append(it)
+        if len(deduped) >= max_items:
+            break
+    return deduped
+
+
 def run_batch(
     api_base_url: str,
     api_token: str,
     gemini_api_key: str,
     target_item_ids: list[str] | None = None,
     max_items: int = 2,
+    cooldown_days: int = DEFAULT_COOLDOWN_DAYS,
 ) -> int:
     # prototype의 v2 카테고리 마스터 분석 엔진 재사용
     proto_dir = Path(__file__).resolve().parent.parent / "prototype"
@@ -84,16 +133,15 @@ def run_batch(
     import research as engine  # type: ignore
 
     items = fetch_active_items(api_base_url, api_token=api_token)
-    if target_item_ids:
-        target_set = set(target_item_ids)
-        items = [it for it in items if it.get("id") in target_set]
-    else:
-        # 미분석 항목 우선, 그다음 가장 오래전에 분석된 항목 순으로 max_items개 로테이션
-        items.sort(key=lambda it: it.get("last_researched_at") or "")
-        items = items[:max_items]
+    items = select_items_for_research(
+        items,
+        target_item_ids=target_item_ids,
+        max_items=max_items,
+        cooldown_days=cooldown_days,
+    )
 
     if not items:
-        print("분석할 활성 카테고리가 없습니다.")
+        print(f"분석 대상이 없습니다 (모든 활성 항목이 최근 {cooldown_days}일 이내 분석 완료).")
         return 0
 
     profile_path = proto_dir / "profile.example.json"
@@ -130,6 +178,7 @@ def main() -> None:
     parser.add_argument("--api-token", default=os.environ.get("CURATOR_API_TOKEN", ""))
     parser.add_argument("--item-ids", default="", help="쉼표로 구분된 대상 item id 목록")
     parser.add_argument("--max-items", type=int, default=2)
+    parser.add_argument("--cooldown-days", type=int, default=DEFAULT_COOLDOWN_DAYS)
     args = parser.parse_args()
 
     gemini_key = os.environ.get("GEMINI_API_KEY", "")
@@ -138,7 +187,14 @@ def main() -> None:
         sys.exit(1)
 
     target_ids = [s.strip() for s in args.item_ids.split(",") if s.strip()] or None
-    count = run_batch(args.api_url, args.api_token, gemini_key, target_ids, args.max_items)
+    count = run_batch(
+        args.api_url,
+        args.api_token,
+        gemini_key,
+        target_ids,
+        args.max_items,
+        args.cooldown_days,
+    )
     print(f"총 {count}건 처리 완료.")
 
 
