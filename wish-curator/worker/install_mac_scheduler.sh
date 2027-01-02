@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# 어느 Mac에서나 1줄로 실행해 추천장인 구독 CLI 워커를 매일 20:00 자동 실행(launchd) 등록.
+# 어느 Mac에서나 1줄로 실행해 추천장인 구독 CLI 워커를 30분마다 자동 체크(launchd) 등록.
 # 사용법:
-#   ./install_mac_scheduler.sh claude 7   # 엔진(claude/agy/codex), 재분석 쿨다운 일수(기본 7일)
+#   ./install_mac_scheduler.sh claude 7 1800  # 엔진, 재분석 쿨다운(일), 체크 간격(초, 기본 1800=30분)
 set -euo pipefail
 
 ENGINE="${1:-claude}"
 COOLDOWN_DAYS="${2:-7}"
+INTERVAL_SECONDS="${3:-1800}"
 WORKER_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$(cd "$WORKER_DIR/../web" && pwd)/.env.local"
 UV_BIN="$(command -v uv)"
@@ -50,13 +51,10 @@ cat > "$PLIST_PATH" <<EOF
   <array>
     <string>$RUN_SCRIPT</string>
   </array>
-  <key>StartCalendarInterval</key>
-  <dict>
-    <key>Hour</key>
-    <integer>20</integer>
-    <key>Minute</key>
-    <integer>0</integer>
-  </dict>
+  <key>StartInterval</key>
+  <integer>$INTERVAL_SECONDS</integer>
+  <key>RunAtLoad</key>
+  <true/>
   <key>StandardOutPath</key>
   <string>$LOG_DIR/worker.out.log</string>
   <key>StandardErrorPath</key>
@@ -70,6 +68,6 @@ launchctl load "$PLIST_PATH"
 
 echo "등록 완료!"
 echo "  - 엔진:   $ENGINE (구독 CLI · API 비용 \$0)"
-echo "  - 스케줄: 매일 20:00 (미분석 또는 ${COOLDOWN_DAYS}일 경과 카테고리만 자동 실행)"
+echo "  - 스케줄: 매 $((INTERVAL_SECONDS / 60))분마다 체크 (미분석 항목 즉시 처리 · 기존 항목 ${COOLDOWN_DAYS}일 쿨다운)"
 echo "  - 로그:   $LOG_DIR/worker.out.log"
 echo "  - 해제:   launchctl unload \"$PLIST_PATH\" && rm \"$PLIST_PATH\""
